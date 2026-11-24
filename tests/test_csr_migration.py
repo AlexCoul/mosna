@@ -4,38 +4,10 @@ These validate that the CSR-based implementations reproduce the original
 edge-list semantics (mixing matrix / assortativity) and the documented NAS
 behaviour, plus the new .npz network IO. They use the *local* tysserand source
 and stub the few heavy optional dependencies that are not needed here."""
-import os
-import sys
-import types
 import numpy as np
 import pandas as pd
 import pytest
 from scipy.sparse import csr_matrix
-
-# --- use the local tysserand source (the installed one may be stale) ---
-TY_REPO = "/home/alexis/Pro/Postdoc_CRCT/Projects/tysserand"
-MOSNA_REPO = "/home/alexis/Pro/Postdoc_CRCT/Projects/mosna"
-for p in (TY_REPO, MOSNA_REPO):
-    if p not in sys.path:
-        sys.path.insert(0, p)
-
-# --- stub optional heavy deps that mosna imports at module load ---
-def _stub(name, **attrs):
-    mod = types.ModuleType(name)
-    for k, v in attrs.items():
-        setattr(mod, k, v)
-    sys.modules[name] = mod
-    return mod
-
-if "sksurv" not in sys.modules:
-    _stub("sksurv")
-    _stub("sksurv.linear_model", CoxnetSurvivalAnalysis=object)
-    _stub("sksurv.preprocessing", OneHotEncoder=object)
-if "scanorama" not in sys.modules:
-    _stub("scanorama")
-if "torchgmm" not in sys.modules:
-    _stub("torchgmm")
-    _stub("torchgmm.bayes", GaussianMixture=object)
 
 from tysserand import tysserand as ty
 from mosna import mosna as mm

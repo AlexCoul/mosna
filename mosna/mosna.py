@@ -1466,7 +1466,11 @@ def neighbors(A, n):
     neigh : np.ndarray
         The indices of neighboring nodes.
     """
-    return A.indices[A.indptr[n]:A.indptr[n + 1]]
+    if not isinstance(A, csr_matrix):
+        A = csr_matrix(A)
+    start, end = A.indptr[n], A.indptr[n + 1]
+    # ignore explicitly stored zeros, which are not edges
+    return A.indices[start:end][A.data[start:end] != 0]
 
 
 def neighbors_k_order(A, n, order):
@@ -1551,7 +1555,9 @@ def make_features_NAS(X, A, order=1, var_names=None, stat_funcs='default', stat_
     A : scipy.sparse.csr_matrix
         Symmetric CSR adjacency matrix of the network.
     order : int
-        Max order of neighbors used to build each node's neighborhood.
+        Max order of neighbors used to build each node's neighborhood. 0 means
+        the node alone. For an asymmetric ``A``, row ``i`` aggregates over its
+        out-neighbors (non-zero entries of ``A[i, :]``) along directed paths.
     var_names : list
         Names of the variables (columns of X).
     stat_funcs : str or list of callables
@@ -1597,11 +1603,21 @@ def make_features_NAS(X, A, order=1, var_names=None, stat_funcs='default', stat_
 
     # neighborhood membership matrix: N[i, j] = True if j is within `order` hops
     # of i, including i itself.
+    if order < 0:
+        raise ValueError(f"order must be >= 0, got {order}")
+    # accept any sparse format, and drop explicitly stored zeros (not edges)
+    A = csr_matrix(A, copy=True)
+    A.eliminate_zeros()
     N = (eye(nb_obs, dtype=bool, format='csr') + A.astype(bool)).astype(bool)
-    Nk = N
-    for _ in range(order - 1):
-        Nk = (Nk @ N).astype(bool)
+    if order == 0:
+        # neighborhood restricted to the node itself
+        Nk = eye(nb_obs, dtype=bool, format='csr')
+    else:
+        Nk = N
+        for _ in range(order - 1):
+            Nk = (Nk @ N).astype(bool)
     Nk = Nk.tocsr()
+    Nk.eliminate_zeros()
     counts = np.asarray(Nk.sum(axis=1)).ravel().astype(float)
 
     nas = np.zeros((nb_obs, nb_var * len(stat_funcs)))
