@@ -1,0 +1,187 @@
+"""Tests of the parallel computation across networks / permutations: worker
+count selection, equality of parallel and sequential results, and the
+properties that avoid running out of memory (workers don't re-execute the
+calling script, importing mosna doesn't load the heavy optional libraries)."""
+import subprocess
+import sys
+import textwrap
+from pathlib import Path
+
+import numpy as np
+import pandas as pd
+import pytest
+from scipy.sparse import csr_matrix, random as sparse_random
+
+from tysserand import tysserand as ty
+from mosna import mosna as mm
+
+GB = 1024 ** 3
+REPO = Path(__file__).resolve().parents[1]
+
+
+# ------ number of workers ------
+
+@pytest.mark.parametrize("memory, expected", [
+    ('4GB', 4 * GB), ('4 GB', 4 * GB), ('512MB', 512 * 1024 ** 2), ('2gib', 2 * GB),
+    ('1.5G', 1.5 * GB), (1000, 1000.0),
+])
+def test_parse_memory(memory, expected):
+    assert mm._parse_memory(memory) == expected
+
+
+def test_parse_memory_invalid():
+    with pytest.raises(ValueError):
+        mm._parse_memory('lots')
+
+
+@pytest.fixture
+def cores_and_memory(monkeypatch):
+    """A machine with 24 CPUs and 31 GB of available memory."""
+    monkeypatch.setattr(mm, 'cpu_count', lambda: 24)
+    monkeypatch.setattr(mm, '_available_memory', lambda: 31 * GB)
+
+
+@pytest.mark.parametrize("parallel, n_tasks, memory_limit, expected", [
+    (False, 29, 'auto', 1),
+    (None, 29, 'auto', 1),
+    ('max', 100, None, 24),       # no memory cap
+    ('max-1', 100, None, 23),
+    (48, 100, None, 24),          # no more workers than CPUs
+    (4, 100, None, 4),
+    ('max', 3, None, 3),          # no more workers than tasks
+    ('max', 100, '6GB', 4),       # 0.9 * 31 GB / 6 GB per worker
+    ('max', 100, '64GB', 1),      # always at least one worker
+    ('max', 100, 'auto', 13),     # 0.9 * 31 GB / WORKER_MEMORY_DEFAULT (2 GB)
+    ('max', 100, 'max', 13),      # legacy value, same as 'auto'
+])
+def test_n_parallel_workers(cores_and_memory, parallel, n_tasks, memory_limit, expected):
+    assert mm._n_parallel_workers(parallel, n_tasks, memory_limit) == expected
+
+
+def test_n_parallel_workers_unknown_memory(monkeypatch):
+    monkeypatch.setattr(mm, 'cpu_count', lambda: 8)
+    monkeypatch.setattr(mm, '_available_memory', lambda: None)
+    assert mm._n_parallel_workers('max', 100, '4GB') == 8
+
+
+def test_n_parallel_workers_invalid():
+    with pytest.raises(ValueError):
+        mm._n_parallel_workers('all', 10)
+
+
+# ------ parallel == sequential ------
+
+def random_network(n, density, seed):
+    A = sparse_random(n, n, density=density, random_state=seed, format='csr')
+    return csr_matrix(((A + A.T) > 0).astype(float))
+
+
+def make_nodes(n, seed, n_var=4):
+    rng = np.random.default_rng(seed)
+    nodes = pd.DataFrame(rng.normal(size=(n, n_var)), columns=[f'm{i}' for i in range(n_var)])
+    types = rng.choice(['a', 'b', 'c'], size=n)
+    for t in ['a', 'b', 'c']:
+        nodes[t] = (types == t).astype(int)
+    return nodes
+
+
+@pytest.fixture
+def networks_dir(tmp_path):
+    """Directory of 5 networks stored as mosna / tysserand files."""
+    for k in range(5):
+        n = 40 + 10 * k
+        str_group = f'patient-{k // 2}_sample-s{k}'
+        make_nodes(n, seed=k).to_parquet(tmp_path / f'nodes_{str_group}.parquet')
+        ty.save_network(random_network(n, 0.08, seed=10 + k), tmp_path / f'edges_{str_group}.npz')
+    return tmp_path
+
+
+def sort_rows(df, keys):
+    return df.sort_values(keys + list(df.columns[:2])).reset_index(drop=True)
+
+
+@pytest.mark.parametrize("stat_funcs", ['default', 'mean-max-p90-nanmedian'])
+def test_spatial_omic_features_parallel_equals_sequential(networks_dir, stat_funcs):
+    kwargs = dict(method='NAS', net_dir=networks_dir, use_attributes=['m0', 'm1', 'm2', 'm3'],
+                  stat_funcs=stat_funcs, verbose=0)
+    seq = mm.compute_spatial_omic_features_all_networks(parallel_groups=False, **kwargs)
+    par = mm.compute_spatial_omic_features_all_networks(parallel_groups=2, memory_limit=None, **kwargs)
+    assert len(seq) == sum(40 + 10 * k for k in range(5))
+    keys = ['patient', 'sample']
+    pd.testing.assert_frame_equal(sort_rows(seq, keys), sort_rows(par, keys))
+
+
+def test_groups_assort_mixmat_parallel_equals_sequential(networks_dir):
+    kwargs = dict(net_dir=networks_dir, attributes_col=['a', 'b', 'c'], use_attributes=['a', 'b', 'c'],
+                  n_shuffle=5, verbose=0)
+    seq = mm.groups_assort_mixmat(parallel_groups=False, **kwargs)
+    par = mm.groups_assort_mixmat(parallel_groups=2, memory_limit=None, **kwargs)
+    pd.testing.assert_frame_equal(seq.sort_values('id').reset_index(drop=True),
+                                  par.sort_values('id').reset_index(drop=True))
+
+
+def test_randomized_mixmat_parallel_equals_sequential():
+    nodes, A = make_nodes(80, seed=0), random_network(80, 0.08, seed=1)
+    np.random.seed(0)
+    mix_seq, ac_seq = mm.randomized_mixmat(nodes, A, ['a', 'b', 'c'], n_shuffle=6,
+                                           parallel=False, verbose=0)
+    np.random.seed(0)
+    mix_par, ac_par = mm.randomized_mixmat(nodes, A, ['a', 'b', 'c'], n_shuffle=6,
+                                           parallel=2, memory_limit=None, verbose=0)
+    np.testing.assert_allclose(mix_seq, mix_par)
+    np.testing.assert_allclose(ac_seq, ac_par)
+    # permutations differ between shuffle rounds
+    assert len({m.tobytes() for m in mix_seq}) > 1
+
+
+def test_batch_assort_mixmat_parallel_equals_sequential():
+    nodes_1, A_1 = make_nodes(50, seed=0), random_network(50, 0.1, seed=1)
+    nodes_2, A_2 = make_nodes(60, seed=2), random_network(60, 0.1, seed=3)
+    from scipy.sparse import block_diag
+    nodes = pd.concat([nodes_1, nodes_2], ignore_index=True)
+    A = csr_matrix(block_diag([A_1, A_2]))
+    groups = pd.Series(['g1'] * 50 + ['g2'] * 60)
+    seq = mm.batch_assort_mixmat(nodes, A, ['a', 'b', 'c'], groups, n_shuffle=4,
+                                 parallel_groups=False)
+    par = mm.batch_assort_mixmat(nodes, A, ['a', 'b', 'c'], groups, n_shuffle=4,
+                                 parallel_groups=2, memory_limit=None)
+    pd.testing.assert_frame_equal(seq.reset_index(drop=True), par.reset_index(drop=True))
+
+
+# ------ memory footprint of worker processes ------
+
+def run_python(code, cwd):
+    res = subprocess.run([sys.executable, '-c', code] if isinstance(code, str) else code,
+                         cwd=cwd, capture_output=True, text=True, timeout=300)
+    assert res.returncode == 0, res.stderr[-3000:]
+    return res.stdout
+
+
+def test_import_does_not_load_heavy_libraries(tmp_path):
+    heavy = ['torch', 'torchgmm', 'cupy', 'cudf', 'cuml', 'cugraph', 'umap', 'hdbscan',
+             'leidenalg', 'scanorama', 'sksurv', 'xgboost', 'anndata']
+    out = run_python(textwrap.dedent(f"""
+        import sys
+        from mosna import mosna
+        print([m for m in {heavy!r} if m in sys.modules])
+        """), cwd=tmp_path)
+    assert out.strip() == '[]'
+
+
+def test_workers_do_not_reexecute_unguarded_script(networks_dir, tmp_path):
+    # The CODEX CTCL test script ran out of memory partly because dask's
+    # spawned workers re-executed the whole script (no `__main__` guard).
+    marker = tmp_path / 'executions.txt'
+    script = tmp_path / 'unguarded_script.py'
+    script.write_text(textwrap.dedent(f"""
+        with open({str(marker)!r}, 'a') as f:
+            f.write('x')
+        from mosna import mosna
+        nas = mosna.compute_spatial_omic_features_all_networks(
+            net_dir={str(networks_dir)!r}, use_attributes=['m0', 'm1'],
+            parallel_groups=2, memory_limit=None, verbose=0)
+        print(len(nas))
+        """))
+    out = run_python([sys.executable, str(script)], cwd=tmp_path)
+    assert out.strip() == str(sum(40 + 10 * k for k in range(5)))
+    assert marker.read_text() == 'x'

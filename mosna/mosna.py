@@ -3,7 +3,6 @@ import pandas as pd
 import matplotlib.pyplot as plt
 import matplotlib as mpl
 import seaborn as sns
-import anndata as ad
 import os
 from pathlib import Path
 from time import time
@@ -40,49 +39,165 @@ from sklearn.model_selection import train_test_split, GroupKFold
 from sklearn import metrics
 from sklearn.decomposition._pca import PCA as PCA_type
 from sklearn.decomposition import PCA
-from sksurv.linear_model import CoxnetSurvivalAnalysis
-from sksurv.preprocessing import OneHotEncoder
-import xgboost
 import composition_stats as cs
 import igraph as ig
-import scanorama
 import colorcet as cc
 import re
-from typing import Optional, Any, List, Tuple, Union, Iterable, Callable, Dict, Set
+from typing import Optional, Any, List, Tuple, Union, Iterable, Callable, Dict, Set, TYPE_CHECKING
+import sys
 warnings.filterwarnings("ignore", category=UndefinedMetricWarning)
 
 from multiprocessing import cpu_count
-from dask.distributed import Client, LocalCluster, progress
-from dask import delayed
-import dask
+from joblib import Parallel, delayed
 
 from tysserand import tysserand as ty
-try:
-    import cupy as cp
-    import cugraph
-    import cudf
-    # from cuml import UMAP
-    from cuml import HDBSCAN
-    from cuml.cluster.hdbscan import all_points_membership_vectors
-    gpu_clustering = True
-except:
-    from umap import UMAP
-    from hdbscan import HDBSCAN
-    from hdbscan import all_points_membership_vectors
-    import leidenalg as la
-    gpu_clustering = False
-from umap import UMAP
-from torchgmm.bayes import GaussianMixture
 
+if TYPE_CHECKING:
+    import anndata as ad
+    import xgboost
+
+# Heavy optional libraries (torch via torchgmm, RAPIDS, umap, hdbscan, leidenalg,
+# scanorama, sksurv, xgboost) are imported inside the functions that use them:
+# importing all of them costs ~1.4 GB per process, which is paid again by every
+# worker process of parallel computations.
+
+
+def _detect_gpu_clustering():
+    """True if the RAPIDS stack used for GPU clustering can be imported."""
+    try:
+        import cupy, cugraph, cudf  # noqa: F401
+        from cuml import HDBSCAN  # noqa: F401
+        return True
+    except Exception:
+        return False
+
+
+def _use_gpu_clustering():
+    """
+    Value of the module flag ``gpu_clustering``, detected on first use. Set
+    ``mosna.gpu_clustering = False`` to force the CPU path.
+    """
+    flag = globals().get('gpu_clustering')
+    if flag is None:
+        flag = globals()['gpu_clustering'] = _detect_gpu_clustering()
+    return flag
+
+
+def __getattr__(name):
+    # `mosna.gpu_clustering` is detected lazily, as importing RAPIDS is costly
+    if name == 'gpu_clustering':
+        return _use_gpu_clustering()
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+
+
+def _available_memory():
+    """Memory available for new processes, in bytes."""
+    try:
+        import psutil
+        return psutil.virtual_memory().available
+    except ImportError:
+        try:
+            with open('/proc/meminfo') as f:
+                for line in f:
+                    if line.startswith('MemAvailable:'):
+                        return int(line.split()[1]) * 1024
+        except OSError:
+            pass
+    return None
+
+
+def _parse_memory(memory):
+    """Parse a memory size given as bytes or as a string like '4GB', '512 MB'."""
+    if isinstance(memory, (int, float)):
+        return float(memory)
+    m = re.fullmatch(r'\s*([0-9.]+)\s*([kmgt]?i?b?)\s*', str(memory).lower())
+    if m is None:
+        raise ValueError(f"cannot parse memory size {memory!r}, use e.g. '4GB'")
+    unit = m.group(2).rstrip('b').rstrip('i')
+    return float(m.group(1)) * 1024 ** ' kmgt'.index(unit or ' ')
+
+
+#: default memory budget of one worker process, used to cap the number of
+#: workers of parallel computations when ``memory_limit='auto'``
+WORKER_MEMORY_DEFAULT = '2GB'
+
+
+def _n_parallel_workers(parallel, n_tasks, memory_limit='auto'):
+    """
+    Number of worker processes used to run ``n_tasks`` independent tasks.
+
+    Parameters
+    ----------
+    parallel : bool, int or str
+        False (or 0, 1): no parallelization. An int: maximum number of workers.
+        'max' or 'max-1': all CPUs, or all CPUs but one.
+    n_tasks : int
+        Number of tasks, more workers than tasks would be idle.
+    memory_limit : str or float, 'auto'
+        Memory needed by one worker, as bytes or a string like '4GB'. The
+        number of workers is capped so that they fit in the available memory.
+        'auto' (or the legacy 'max') uses ``WORKER_MEMORY_DEFAULT``, None
+        disables the cap.
+
+    Returns
+    -------
+    n_workers : int
+        Number of workers, 1 meaning sequential computation.
+    """
+    if parallel is False or parallel is None:
+        return 1
+    nb_cores = cpu_count()
+    if parallel is True or parallel == 'max':
+        n = nb_cores
+    elif parallel == 'max-1':
+        n = nb_cores - 1
+    elif isinstance(parallel, (int, np.integer)):
+        n = min(int(parallel), nb_cores)
+    else:
+        raise ValueError(f"`parallel` must be a bool, an int, 'max' or 'max-1', got {parallel!r}")
+    n = min(n, n_tasks)
+    if memory_limit is not None and n > 1:
+        if memory_limit in ('auto', 'max'):
+            memory_limit = WORKER_MEMORY_DEFAULT
+        available = _available_memory()
+        if available is not None:
+            n = min(n, int(0.9 * available // _parse_memory(memory_limit)))
+    return max(1, n)
+
+
+def _parallel_map(func, tasks, n_workers, desc=None, verbose=0, total=None):
+    """
+    Return ``[func(*args) for args in tasks]``, computed by ``n_workers`` processes.
+
+    ``tasks`` yields tuples of positional arguments. It can be a generator: it
+    is consumed lazily, so tasks' data is only created a few tasks ahead of
+    the workers.
+
+    Workers are joblib's loky processes: unlike dask's or multiprocessing's
+    spawned workers they don't re-execute the calling script, so scripts don't
+    need an ``if __name__ == '__main__':`` guard, results are collected
+    directly by the calling process, and the number of BLAS / OpenMP threads
+    of each worker is limited to avoid over-subscription.
+    """
+    if verbose > 0:
+        tasks = tqdm(tasks, desc=desc, total=total)
+    if n_workers <= 1:
+        return [func(*args) for args in tasks]
+    return Parallel(n_jobs=n_workers, backend='loky')(delayed(func)(*args) for args in tasks)
+
+
+def _call_with_kwarg(func, key, value):
+    """``func(**{key: value})``, to map a partial function over a keyword argument."""
+    return func(**{key: value})
 
 
 def to_numpy(data):
     if isinstance(data, (pd.DataFrame, pd.Series)):
         data = data.values.ravel()
-    if gpu_clustering:
-        # cupy is available
-        if isinstance(data, cp.ndarray):
-            data = cp.asnumpy(data)
+    # data can only be a cupy array if cupy has been imported
+    cp = sys.modules.get('cupy')
+    if cp is not None and isinstance(data, cp.ndarray):
+        data = cp.asnumpy(data)
     return data
 
 
@@ -880,6 +995,11 @@ def attributes_pairs(attributes, prefix='', medfix=' - ', suffix=''):
             col.append(prefix + attributes[i] + medfix + attributes[j] + suffix)
     return col
 
+def mixing_matrix_from_C_args(A, C):
+    """``mixing_matrix_from_C(C, A)``, with arguments in the order of ``core_rand_mixmat``."""
+    return mixing_matrix_from_C(C, A)
+
+
 def core_rand_mixmat(A, C):
     """
     Compute the mixing matrix of a network after randomizing node attributes once.
@@ -906,7 +1026,7 @@ def randomized_mixmat(
         attributes,
         n_shuffle=50,
         parallel='max',
-        memory_limit='10GB',
+        memory_limit='auto',
         verbose=1,
         ):
     """Randomize a network several times by shuffling the nodes' attributes, then
@@ -928,6 +1048,14 @@ def randomized_mixmat(
         If int, use this number of cores.
         If 'max', use the maximum number of cores.
         If 'max-1', use the max of cores minus 1.
+        The number of workers is also limited by the number of permutations
+        and by the available memory, see `memory_limit`.
+    memory_limit : str (default='auto')
+        Memory needed by one worker process, like '4GB', used to cap the number
+        of workers to fit in the available memory. 'auto' uses
+        ``mosna.WORKER_MEMORY_DEFAULT``, None disables the cap.
+    verbose : int (default=1)
+        Level of information displayed.
 
     Returns
     -------
@@ -941,46 +1069,15 @@ def randomized_mixmat(
     assort_rand = np.zeros(n_shuffle)
     C = ty.attributes_to_matrix(nodes, attributes)
 
-    if parallel is False:
-        if verbose > 0:
-            iterable = tqdm(range(n_shuffle), desc='randomization')
-        else:
-            iterable = range(n_shuffle)
-        for i in iterable:
-            mixmat_rand[i] = core_rand_mixmat(A, C)
-            assort_rand[i] = attribute_ac(mixmat_rand[i])
-    else:
-        from multiprocessing import cpu_count
-        from dask.distributed import Client, LocalCluster
-        from dask import delayed
-
-        # select the right number of cores
-        nb_cores = cpu_count()
-        if isinstance(parallel, int):
-            use_cores = min(parallel, nb_cores)
-        elif parallel == 'max-1':
-            use_cores = nb_cores - 1
-        elif parallel == 'max':
-            use_cores = nb_cores
-        # set up cluster and workers
-        cluster = LocalCluster(n_workers=use_cores,
-                               threads_per_worker=1,
-                               memory_limit=memory_limit)
-        client = Client(cluster)
-
-        # store the matrices-to-be
-        mixmat_delayed = []
-        for i in range(n_shuffle):
-            mmd = delayed(core_rand_mixmat)(A, C)
-            mixmat_delayed.append(mmd)
-        # evaluate the parallel computation and return it as a 3d array
-        mixmat_rand = delayed(np.array)(mixmat_delayed).compute()
-        # only the assortativity coeff is not parallelized
-        for i in range(n_shuffle):
-            assort_rand[i] = attribute_ac(mixmat_rand[i])
-        # close workers and cluster
-        client.close()
-        cluster.close()
+    # permutations are drawn sequentially from numpy's global random state in
+    # the calling process, so results don't depend on the parallelization
+    n_workers = _n_parallel_workers(parallel, n_shuffle, memory_limit)
+    tasks = ((A, C[np.random.permutation(C.shape[0])]) for _ in range(n_shuffle))
+    mixmats = _parallel_map(mixing_matrix_from_C_args, tasks, n_workers,
+                            desc='randomization', verbose=verbose, total=n_shuffle)
+    for i, mixmat in enumerate(mixmats):
+        mixmat_rand[i] = mixmat
+        assort_rand[i] = attribute_ac(mixmat)
 
     return mixmat_rand, assort_rand
 
@@ -1047,7 +1144,7 @@ def select_pairs_from_coords(coords_ids, pairs, how='inner', return_selector=Fal
     return pairs_selected
 
 def sample_assort_mixmat(nodes, A, attributes, sample_id=None, n_shuffle=50,
-                         parallel='max', memory_limit='10GB', verbose=1):
+                         parallel='max', memory_limit='auto', verbose=1):
     """
     Compute z-scored assortativity and mixing matrix elements for the network of
     a single sample.
@@ -1070,8 +1167,10 @@ def sample_assort_mixmat(nodes, A, attributes, sample_id=None, n_shuffle=50,
         If int, use this number of cores.
         If 'max', use the maximum number of cores.
         If 'max-1', use the max of cores minus 1.
-    memory_limit : str (default='10GB')
-        Dask memory limit for parallelization.
+    memory_limit : str (default='auto')
+        Memory needed by one worker process, see :func:`randomized_mixmat`.
+    verbose : int (default=1)
+        Level of information displayed.
 
     Returns
     -------
@@ -1148,8 +1247,19 @@ def _select_nodes_edges_from_group(nodes, A, group, groups):
     A_sel = A[nodes_ids][:, nodes_ids].tocsr()
     return nodes_sel, A_sel
 
+def _batch_group_assort_mixmat(nodes, A, group, attributes, n_shuffle, parallel,
+                               memory_limit, save_intermediate_results, dir_save_interm):
+    """Network statistics of one group of :func:`batch_assort_mixmat`."""
+    group_data = sample_assort_mixmat(nodes, A, attributes, sample_id=group, n_shuffle=n_shuffle,
+                                      parallel=parallel, memory_limit=memory_limit, verbose=0)
+    if save_intermediate_results:
+        group_data.to_csv(os.path.join(dir_save_interm, f'network_statistics_group_{group}.csv'),
+                          encoding='utf-8', index=False)
+    return group_data
+
+
 def batch_assort_mixmat(nodes, A, attributes, groups, n_shuffle=50,
-                        parallel_groups='max', parallel_shuffle=False, memory_limit='50GB',
+                        parallel_groups='max', parallel_shuffle=False, memory_limit='auto',
                         save_intermediate_results=False, dir_save_interm='~'):
     """
     Compute z-scored assortativity and mixing matrix elements for all samples in
@@ -1176,8 +1286,10 @@ def batch_assort_mixmat(nodes, A, attributes, groups, n_shuffle=50,
     parallel_shuffle : bool, int or str (default=False)
         How parallelization across shuffle rounds is performed.
         Parameter options are identical to `parallel_groups`.
-    memory_limit : str (default='50GB')
-        Dask memory limit for parallelization.
+    memory_limit : str (default='auto')
+        Memory needed by one worker process, like '4GB', used to cap the number
+        of workers to fit in the available memory. 'auto' uses
+        ``mosna.WORKER_MEMORY_DEFAULT``, None disables the cap.
     save_intermediate_results : bool (default=False)
         If True network statistics are saved for each group.
     dir_save_interm : str (default='~')
@@ -1192,47 +1304,31 @@ def batch_assort_mixmat(nodes, A, attributes, groups, n_shuffle=50,
     if not isinstance(groups, pd.Series):
         groups = pd.Series(groups).copy()
 
-    groups_data = []
+    uniq_groups = groups.unique()
+    n_workers = _n_parallel_workers(parallel_groups, len(uniq_groups), memory_limit)
+    if n_workers > 1:
+        # don't nest parallel computations
+        parallel_shuffle = False
 
-    if parallel_groups is False:
-        for group in tqdm(groups.unique(), desc='group'):
-            # select nodes and adjacency submatrix of a specific group
+    def tasks():
+        # groups' data is selected in the calling process, so workers only
+        # receive their group's network instead of the full one
+        for group in uniq_groups:
             nodes_sel, A_sel = _select_nodes_edges_from_group(nodes, A, group, groups)
-            # compute network statistics
-            group_data = sample_assort_mixmat(nodes_sel, A_sel, attributes, sample_id=group,
-                                              n_shuffle=n_shuffle, parallel=parallel_shuffle, memory_limit=memory_limit)
-            if save_intermediate_results:
-                group_data.to_csv(os.path.join(dir_save_interm, f'network_statistics_group_{group}.csv'),
-                                  encoding='utf-8',
-                                  index=False)
-            groups_data.append(group_data)
-        networks_stats = pd.concat(groups_data, axis=0)
-    else:
-        from multiprocessing import cpu_count
-        from dask.distributed import Client, LocalCluster
-        from dask import delayed
+            yield (nodes_sel, A_sel, group)
 
-        # select the right number of cores
-        nb_cores = cpu_count()
-        if isinstance(parallel_groups, int):
-            use_cores = min(parallel_groups, nb_cores)
-        elif parallel_groups == 'max-1':
-            use_cores = nb_cores - 1
-        elif parallel_groups == 'max':
-            use_cores = nb_cores
-        # set up cluster and workers
-        cluster = LocalCluster(n_workers=use_cores,
-                               threads_per_worker=1,
-                               memory_limit=memory_limit)
-        client = Client(cluster)
-
-        for group in groups.unique():
-            # select nodes and adjacency submatrix of a specific group
-            nodes_edges_sel = delayed(_select_nodes_edges_from_group)(nodes, A, group, groups)
-            group_data = delayed(sample_assort_mixmat)(nodes_edges_sel[0], nodes_edges_sel[1], attributes, sample_id=group,
-                                                       n_shuffle=n_shuffle, parallel=parallel_shuffle)
-            groups_data.append(group_data)
-        networks_stats = delayed(pd.concat)(groups_data, axis=0, ignore_index=True).compute()
+    use_sample_assort_mixmat = partial(
+        _batch_group_assort_mixmat,
+        attributes=attributes,
+        n_shuffle=n_shuffle,
+        parallel=parallel_shuffle,
+        memory_limit=memory_limit,
+        save_intermediate_results=save_intermediate_results,
+        dir_save_interm=dir_save_interm,
+        )
+    groups_data = _parallel_map(use_sample_assort_mixmat, tasks(), n_workers,
+                                desc='group', verbose=1, total=len(uniq_groups))
+    networks_stats = pd.concat(groups_data, axis=0, ignore_index=n_workers > 1)
     return networks_stats
 
 def make_group_network_stats(
@@ -1247,7 +1343,7 @@ def make_group_network_stats(
     make_onehot=False,
     n_shuffle=50,
     parallel_shuffle=False,
-    memory_limit='10GB',
+    memory_limit='auto',
     save_intermediate_results=False,
     dir_save_interm=None,
     verbose=1):
@@ -1297,7 +1393,7 @@ def groups_assort_mixmat(
     data_index=None,
     n_shuffle=50,
     parallel_groups='max', 
-    memory_limit='max',
+    memory_limit='auto',
     save_intermediate_results=False, 
     dir_save_interm=None,
     verbose=1):
@@ -1332,9 +1428,10 @@ def groups_assort_mixmat(
         If int, use this number of cores.
         If 'max', use the maximum number of cores.
         If 'max-1', use the max of cores minus 1.
-    memory_limit : str (default='max')
-        Dask memory limit for parallelization.
-        If 'max, will use 95% of the available free memory.
+    memory_limit : str (default='auto')
+        Memory needed by one worker process, like '4GB', used to cap the number
+        of workers to fit in the available memory. 'auto' (or 'max') uses
+        ``mosna.WORKER_MEMORY_DEFAULT``, None disables the cap.
     save_intermediate_results : bool (default=False)
         If True network statistics are saved for each group.
     dir_save_interm : str (default=None)
@@ -1401,49 +1498,12 @@ def groups_assort_mixmat(
         dir_save_interm=dir_save_interm,
         verbose=0)  # don't display iterations
     
-    if parallel_groups is False:
-        if verbose > 0:
-            iterable = tqdm(data_index, desc='data')
-        else:
-            iterable = data_index
-        for data_info in iterable:
-            group_data = use_group_network_stats(data_info=data_info)
-            groups_data.append(group_data)
-        networks_stats = pd.concat(groups_data, axis=0)
-    else:
-        from multiprocessing import cpu_count
-        from dask.distributed import Client, LocalCluster
-        from dask import delayed
-        from dask.diagnostics import ProgressBar
-        
-        # select the right number of cores
-        nb_cores = cpu_count()
-        if isinstance(parallel_groups, int):
-            use_cores = min(parallel_groups, nb_cores)
-        elif parallel_groups == 'max-1':
-            use_cores = nb_cores - 1
-        elif parallel_groups == 'max':
-            use_cores = nb_cores
-        if memory_limit == 'max':
-            total_memory, used_memory, free_memory = map(
-                int, os.popen('free -t -m').readlines()[-1].split()[1:])
-            memory_limit = str(int(0.95 * free_memory/1000)) + 'GB'
-
-        # set up cluster and workers
-        with LocalCluster(
-            n_workers=use_cores,
-            processes=True,
-            threads_per_worker=1,
-            memory_limit=memory_limit,
-            ) as cluster, Client(cluster) as client:
-                # TODO: add dask's progressbar
-                for data_info in data_index:
-                    # select nodes and edges of a specific group
-                    group_data = delayed(use_group_network_stats)(data_info=data_info)
-                    groups_data.append(group_data)
-                # evaluate the parallel computation
-                # ProgressBar().register()
-                networks_stats = delayed(pd.concat)(groups_data, axis=0, ignore_index=True).compute()
+    n_workers = _n_parallel_workers(parallel_groups, len(data_index), memory_limit)
+    groups_data = _parallel_map(
+        _call_with_kwarg,
+        ((use_group_network_stats, 'data_info', data_info) for data_info in data_index),
+        n_workers, desc='data', verbose=verbose, total=len(data_index))
+    networks_stats = pd.concat(groups_data, axis=0, ignore_index=n_workers > 1)
 
     return networks_stats
     
@@ -2238,7 +2298,7 @@ def make_features_SCANIT(
     X: np.array = None, 
     coords: np.array = None, 
     A: csr_matrix = None, 
-    adata: ad.AnnData = None,
+    adata: 'ad.AnnData' = None,
     var_names: Union[Iterable[str], None] = None,
     spatial_graph_kwargs: Union[dict, None] = None,
     spatial_representation: Union[dict, None] = None,
@@ -2529,7 +2589,7 @@ def compute_spatial_omic_features_all_networks(
     extension: str = 'parquet',
     data_index: Union[List[Tuple], None]=None,
     parallel_groups: Union[bool, int, str] = 'max', 
-    memory_limit: str = 'max',
+    memory_limit: str = 'auto',
     save_intermediate_results: bool = False, 
     dir_save_interm: Union[str, Path, None] = None,
     add_sample_info: bool = True,
@@ -2580,9 +2640,12 @@ def compute_spatial_omic_features_all_networks(
         Computation is run on a single CPU if False, on the specified 
         number of CPU if it is an integer, or on the max or max-1 
         number of CPUS if it is a string.
-    memory_limit : str, 'max'
-        Maximum memory used by Dask during parallel computation.
-        Use either 'max' or 'XX GB'.
+    memory_limit : str, 'auto'
+        Memory needed by one worker process, like '4GB', used to cap the number
+        of workers to fit in the available memory. 'auto' (or 'max') uses
+        ``mosna.WORKER_MEMORY_DEFAULT``, None disables the cap.
+        Parallel computation uses joblib's loky workers, which don't re-execute
+        the calling script, so no ``if __name__ == '__main__':`` guard is needed.
     
     Returns
     -------
@@ -2649,48 +2712,12 @@ def compute_spatial_omic_features_all_networks(
         add_sample_info=add_sample_info,
         verbose=0)  # don't display iterations
     
-    if parallel_groups is False:
-        if verbose > 0:
-            iterable = tqdm(data_index, desc='data')
-        else:
-            iterable = data_index
-        for data_info in iterable:
-            group_data = use_compute_sof_single_network(data_info=data_info)
-            groups_data.append(group_data)
-        nas = pd.concat(groups_data, axis=0)
-    else:
-        from multiprocessing import cpu_count
-        from dask.distributed import Client, LocalCluster
-        from dask import delayed
-        
-        # select the right number of cores
-        nb_cores = cpu_count()
-        if isinstance(parallel_groups, int):
-            use_cores = min(parallel_groups, nb_cores)
-        elif parallel_groups == 'max-1':
-            use_cores = nb_cores - 1
-        elif parallel_groups == 'max':
-            use_cores = nb_cores
-        if memory_limit == 'max':
-            total_memory, used_memory, free_memory = map(
-                int, os.popen('free -t -m').readlines()[-1].split()[1:])
-            memory_limit = str(int(0.95 * free_memory/1000)) + 'GB'
-
-        # set up cluster and workers
-        with LocalCluster(
-            n_workers=use_cores,
-            processes=True,
-            threads_per_worker=1,
-            memory_limit=memory_limit,
-            ) as cluster, Client(cluster) as client:
-                # TODO: add dask's progressbar
-                for data_info in data_index:
-                    # select nodes and edges of a specific group
-                    group_data = delayed(use_compute_sof_single_network)(data_info=data_info)
-                    groups_data.append(group_data)
-                # evaluate the parallel computation
-                # ProgressBar().register()
-                nas = delayed(pd.concat)(groups_data, axis=0, ignore_index=True).compute()
+    n_workers = _n_parallel_workers(parallel_groups, len(data_index), memory_limit)
+    groups_data = _parallel_map(
+        _call_with_kwarg,
+        ((use_compute_sof_single_network, 'data_info', data_info) for data_info in data_index),
+        n_workers, desc='data', verbose=verbose, total=len(data_index))
+    nas = pd.concat(groups_data, axis=0, ignore_index=n_workers > 1)
 
     return nas
 
@@ -2814,6 +2841,8 @@ def screen_nas_parameters(
 
     assert pred_type in ('binary', 'survival'), "`pred_type` must be 'binary' or 'survival'"
     assert predict_key in ('sample', 'patient'), "`predict_key` must be 'sample' or 'patient'"
+    if pred_type == 'survival':
+        from sksurv.linear_model import CoxnetSurvivalAnalysis
 
     columns = ['dim_clust', 'n_neighbors', 'metric', 'clusterer_type', 
                 'k_cluster', 'clust_size_param', 'n_clusters', 'normalize', 
@@ -4665,6 +4694,7 @@ def get_reducer(
         if verbose > 0: 
             print("Computing dimensionality reduction")
         if reducer_type == 'umap':
+            from umap import UMAP
             n_neighbors = int(n_neighbors)
             reducer = UMAP(
                 random_state=random_state,
@@ -4783,6 +4813,15 @@ def get_clusterer(
     >>> data = np.random.rand(800, 4)
     >>> cluster_labels, cluster_dir, nb_clust, G = get_clusterer(data, "test")
     """
+    gpu_clustering = _use_gpu_clustering()
+    if gpu_clustering:
+        import cudf
+        import cugraph
+        from cuml import HDBSCAN
+        from cuml.cluster.hdbscan import all_points_membership_vectors
+    else:
+        from hdbscan import HDBSCAN, all_points_membership_vectors
+        import leidenalg as la
     n_neighbors = int(n_neighbors)
     dim_clust = int(dim_clust)
     min_dist = float(min_dist)          
@@ -4984,6 +5023,7 @@ def get_clusterer(
                 cluster_labels = clusterer.labels_
 
         elif clusterer_type == "gmm":
+            from torchgmm.bayes import GaussianMixture
             if use_gpu:
                 if verbose > 1:
                     print("performing GMM clustering on GPU")
@@ -5794,7 +5834,7 @@ def logistic_regression(
 def train_XGBoost(
     data: pd.DataFrame, 
     y: Iterable = None,
-    ) -> xgboost.core.Booster:
+    ) -> 'xgboost.core.Booster':
     """
     Train an XGBoost model.
 
