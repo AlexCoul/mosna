@@ -15,6 +15,7 @@ from sklearn.utils import shuffle
 from sklearn.preprocessing import StandardScaler
 from tqdm import tqdm
 from scipy.spatial import cKDTree
+from scipy.sparse import csr_matrix, eye
 from scipy import stats
 from scipy.stats import ttest_ind    # Welch's t-test
 from scipy.stats import mannwhitneyu # Mann-Whitney rank test
@@ -109,9 +110,9 @@ def make_triangonal_net():
     data_edges = [[0,1],
                   [1,2],
                   [2,0]]
-    edges = pd.DataFrame(data_edges, columns=['source','target'])
+    A = ty.vectors_to_csr(np.asarray(data_edges), n_nodes=len(nodes))
     
-    return nodes, edges
+    return nodes, A
 
 def make_trigonal_net():
     """
@@ -130,9 +131,9 @@ def make_trigonal_net():
                   [0,3],
                   [1,4],
                   [2,5]]
-    edges = pd.DataFrame(data_edges, columns=['source','target'])
+    A = ty.vectors_to_csr(np.asarray(data_edges), n_nodes=len(nodes))
     
-    return nodes, edges
+    return nodes, A
 
 def make_P_net():
     """
@@ -151,9 +152,9 @@ def make_P_net():
                   [3,4],
                   [4,5],
                   [5,2]]
-    edges = pd.DataFrame(data_edges, columns=['source','target'])
+    A = ty.vectors_to_csr(np.asarray(data_edges), n_nodes=len(nodes))
     
-    return nodes, edges
+    return nodes, A
 
 def make_high_assort_net():
     """
@@ -168,9 +169,9 @@ def make_high_assort_net():
     
     edges_block = np.vstack((np.arange(3), np.arange(3) +1)).T
     data_edges = np.vstack((edges_block, edges_block + 4, edges_block + 8))
-    edges = pd.DataFrame(data_edges, columns=['source','target'])
+    A = ty.vectors_to_csr(np.asarray(data_edges), n_nodes=len(nodes))
     
-    return nodes, edges
+    return nodes, A
 
 def make_high_disassort_net():
     """
@@ -184,9 +185,9 @@ def make_high_disassort_net():
     nodes = pd.DataFrame.from_dict(dict_nodes)
     
     data_edges = np.vstack((np.arange(12), np.roll(np.arange(12), -1))).T
-    edges = pd.DataFrame(data_edges, columns=['source','target'])
+    A = ty.vectors_to_csr(np.asarray(data_edges), n_nodes=len(nodes))
     
-    return nodes, edges
+    return nodes, A
 
 def make_random_graph_2libs(nb_nodes=100, p_connect=0.1, attributes=['a', 'b', 'c'], multi_mod=False):
     import networkx as nx
@@ -194,7 +195,7 @@ def make_random_graph_2libs(nb_nodes=100, p_connect=0.1, attributes=['a', 'b', '
     G = nx.fast_gnp_random_graph(nb_nodes, p_connect, directed=False)
     pos = nx.kamada_kawai_layout(G)
     nodes = pd.DataFrame.from_dict(pos, orient='index', columns=['x','y'])
-    edges = pd.DataFrame(list(G.edges), columns=['source', 'target'])
+    A = ty.vectors_to_csr(np.asarray(list(G.edges)), n_nodes=nb_nodes)
 
     # set attributes
     if multi_mod:
@@ -212,7 +213,7 @@ def make_random_graph_2libs(nb_nodes=100, p_connect=0.1, attributes=['a', 'b', '
     else:
         nx.set_node_attributes(G, nodes['nodes_class'].to_dict(), 'nodes_class')
     
-    return nodes, edges, G
+    return nodes, A, G
 
 
 ############ Pre-processing ############
@@ -711,90 +712,94 @@ def batch_correct_nodes(
 
 ############ Assortativity ############
 
-def count_edges_undirected(nodes, edges, attributes):
-    """Compute the count of edges whose end nodes correspond to given attributes.
-    
+def count_edges_undirected(nodes, A, attributes):
+    """
+    Count undirected edges linking nodes with ``attributes[0]`` to nodes with
+    ``attributes[1]`` in a network given by its symmetric CSR adjacency matrix.
+
     Parameters
     ----------
     nodes : dataframe
-        Attributes of all nodes
-    edges : dataframe
-        Edges between nodes given by their index
-    attributes: list
-        The attributes of nodes whose edges are selected
-        
+        Attributes of all nodes, aligned to the adjacency node order.
+    A : scipy.sparse.csr_matrix
+        Symmetric CSR adjacency matrix.
+    attributes : list
+        The two attributes of the nodes whose edges are counted.
+
     Returns
     -------
-    count : int
-       Count of edges
+    count : float
+        Count of edges.
     """
-    
-    pairs = np.logical_or(np.logical_and(nodes.loc[edges['source'], attributes[0]].values, nodes.loc[edges['target'], attributes[1]].values),
-                          np.logical_and(nodes.loc[edges['target'], attributes[0]].values, nodes.loc[edges['source'], attributes[1]].values))
-    count = pairs.sum()
-    
+    a = ty.attributes_to_matrix(nodes, attributes[0]).ravel()
+    b = ty.attributes_to_matrix(nodes, attributes[1]).ravel()
+    count = float(a @ (A @ b))
+    if attributes[0] == attributes[1]:
+        # a symmetric A counts each within-group edge in both directions
+        count = count / 2
     return count
 
-def count_edges_directed(nodes, edges, attributes):
-    """Compute the count of edges whose end nodes correspond to given attributes.
-    
+
+def mixing_matrix_from_C(C, A, normalized=True, double_diag=True):
+    """
+    Mixing matrix from a node-attribute matrix and a CSR adjacency matrix.
+
+    Computes ``M = C.T @ A @ C`` where ``A`` is the symmetric CSR adjacency
+    matrix (both edge directions stored, as produced by tysserand) and ``C`` is
+    the ``(n_nodes, n_attributes)`` attribute matrix. With a symmetric ``A`` the
+    diagonal is naturally doubled (each within-group edge counted in both
+    directions), matching the NetworkX / iGraph convention used by
+    :func:`attribute_ac`.
+
     Parameters
     ----------
-    nodes : dataframe
-        Attributes of all nodes
-    edges : dataframe
-        Edges between nodes given by their index
-    attributes: list
-        The attributes of nodes whose edges are selected
-        
+    C : np.ndarray
+        Attribute matrix of shape ``(n_nodes, n_attributes)``.
+    A : scipy.sparse.csr_matrix
+        Symmetric adjacency matrix.
+    normalized : bool (default=True)
+        Return probabilities (True) or counts (False).
+    double_diag : bool (default=True)
+        If True (default) keep the doubled diagonal of ``C.T @ A @ C``; if False,
+        halve the diagonal so each within-group edge is counted once.
+
     Returns
     -------
-    count : int
-       Count of edges
+    mixmat : np.ndarray
+        Mixing matrix of shape ``(n_attributes, n_attributes)``.
     """
-    
-    pairs = np.logical_and(nodes.loc[edges['source'], attributes[0]].values, nodes.loc[edges['target'], attributes[1]].values)
-    count = pairs.sum()
-    
-    return count
+    mixmat = np.asarray(C.T @ (A @ C), dtype=float)
+    if not double_diag:
+        idx = np.diag_indices_from(mixmat)
+        mixmat[idx] = mixmat[idx] / 2
+    if normalized:
+        mixmat = mixmat / mixmat.sum()
+    return mixmat
 
-def mixing_matrix(nodes, edges, attributes, normalized=True, double_diag=True):
-    """Compute the mixing matrix of a network described by its `nodes` and `edges`.
-    
+
+def mixing_matrix(nodes, A, attributes, normalized=True, double_diag=True):
+    """Compute the mixing matrix of a network described by `nodes` and adjacency `A`.
+
     Parameters
     ----------
     nodes : dataframe
-        Attributes of all nodes
-    edges : dataframe
-        Edges between nodes given by their index
-    attributes: list
-        Categorical attributes considered in the mixing matrix
+        Attributes of all nodes, aligned to the adjacency node order.
+    A : scipy.sparse.csr_matrix
+        Symmetric CSR adjacency matrix of the network.
+    attributes : list
+        Categorical attributes considered in the mixing matrix.
     normalized : bool (default=True)
         Return counts if False or probabilities if True.
     double_diag : bool (default=True)
-        If True elements of the diagonal are doubled like in NetworkX or iGraph 
-       
+        If True elements of the diagonal are doubled like in NetworkX or iGraph.
+
     Returns
     -------
     mixmat : array
-       Mixing matrix
+        Mixing matrix.
     """
-    
-    mixmat = np.zeros((len(attributes), len(attributes)))
-
-    for i in range(len(attributes)):
-        for j in range(i+1):
-            mixmat[i, j] = count_edges_undirected(nodes, edges, attributes=[attributes[i],attributes[j]])
-            mixmat[j, i] = mixmat[i, j]
-        
-    if double_diag:
-        for i in range(len(attributes)):
-            mixmat[i, i] += mixmat[i, i]
-            
-    if normalized:
-        mixmat = mixmat / mixmat.sum()
-    
-    return mixmat
+    C = ty.attributes_to_matrix(nodes, attributes)
+    return mixing_matrix_from_C(C, A, normalized=normalized, double_diag=double_diag)
 
 # NetworkX code:
 def attribute_ac(M):
@@ -875,49 +880,45 @@ def attributes_pairs(attributes, prefix='', medfix=' - ', suffix=''):
             col.append(prefix + attributes[i] + medfix + attributes[j] + suffix)
     return col
 
-def core_rand_mixmat(nodes, edges, attributes):
+def core_rand_mixmat(A, C):
     """
-    Compute the mixing matrix of a network after nodes' attributes
-    are randomized once.
-    
+    Compute the mixing matrix of a network after randomizing node attributes once.
+
     Parameters
     ----------
-    nodes : dataframe
-        Attributes of all nodes.
-    edges : dataframe
-        Edges between nodes given by their index.
-    attributes: list
-        Categorical attributes considered in the mixing matrix.
-       
+    A : scipy.sparse.csr_matrix
+        Symmetric CSR adjacency matrix.
+    C : np.ndarray
+        Attribute matrix of shape ``(n_nodes, n_attributes)``.
+
     Returns
     -------
-    mixmat_rand : array
-       Mmixing matrix of the randomized network.
+    mixmat_rand : np.ndarray
+        Mixing matrix of the randomized network.
     """
-    nodes_rand = deepcopy(nodes)
-    nodes_rand[attributes] = shuffle(nodes_rand[attributes].values)
-    mixmat_rand = mixing_matrix(nodes_rand, edges, attributes)
-    return mixmat_rand
+    Cp = C[np.random.permutation(C.shape[0])]
+    return mixing_matrix_from_C(Cp, A)
+
 
 def randomized_mixmat(
-        nodes, 
-        edges, 
-        attributes, 
-        n_shuffle=50, 
-        parallel='max', 
+        nodes,
+        A,
+        attributes,
+        n_shuffle=50,
+        parallel='max',
         memory_limit='10GB',
         verbose=1,
         ):
-    """Randomize several times a network by shuffling the nodes' attributes.
-    Then compute the mixing matrix and the corresponding assortativity coefficient.
-    
+    """Randomize a network several times by shuffling the nodes' attributes, then
+    compute the mixing matrix and the corresponding assortativity coefficient.
+
     Parameters
     ----------
     nodes : dataframe
-        Attributes of all nodes.
-    edges : dataframe
-        Edges between nodes given by their index.
-    attributes: list
+        Attributes of all nodes, aligned to the adjacency node order.
+    A : scipy.sparse.csr_matrix
+        Symmetric CSR adjacency matrix.
+    attributes : list
         Categorical attributes considered in the mixing matrix.
     n_shuffle : int (default=50)
         Number of attributes permutations.
@@ -927,31 +928,32 @@ def randomized_mixmat(
         If int, use this number of cores.
         If 'max', use the maximum number of cores.
         If 'max-1', use the max of cores minus 1.
-       
+
     Returns
     -------
     mixmat_rand : array (n_shuffle x n_attributes x n_attributes)
-       Mixing matrices of each randomized version of the network
-    assort_rand : array  of size n_shuffle
-       Assortativity coefficients of each randomized version of the network
+        Mixing matrices of each randomized version of the network.
+    assort_rand : array of size n_shuffle
+        Assortativity coefficients of each randomized version of the network.
     """
-    
+
     mixmat_rand = np.zeros((n_shuffle, len(attributes), len(attributes)))
     assort_rand = np.zeros(n_shuffle)
-    
+    C = ty.attributes_to_matrix(nodes, attributes)
+
     if parallel is False:
         if verbose > 0:
             iterable = tqdm(range(n_shuffle), desc='randomization')
         else:
             iterable = range(n_shuffle)
         for i in iterable:
-            mixmat_rand[i] = core_rand_mixmat(nodes, edges, attributes)
+            mixmat_rand[i] = core_rand_mixmat(A, C)
             assort_rand[i] = attribute_ac(mixmat_rand[i])
     else:
         from multiprocessing import cpu_count
         from dask.distributed import Client, LocalCluster
         from dask import delayed
-        
+
         # select the right number of cores
         nb_cores = cpu_count()
         if isinstance(parallel, int):
@@ -961,17 +963,17 @@ def randomized_mixmat(
         elif parallel == 'max':
             use_cores = nb_cores
         # set up cluster and workers
-        cluster = LocalCluster(n_workers=use_cores, 
+        cluster = LocalCluster(n_workers=use_cores,
                                threads_per_worker=1,
                                memory_limit=memory_limit)
         client = Client(cluster)
-        
+
         # store the matrices-to-be
         mixmat_delayed = []
         for i in range(n_shuffle):
-            mmd = delayed(core_rand_mixmat)(nodes, edges, attributes)
+            mmd = delayed(core_rand_mixmat)(A, C)
             mixmat_delayed.append(mmd)
-        # evaluate the parallel computation and return is as a 3d array
+        # evaluate the parallel computation and return it as a 3d array
         mixmat_rand = delayed(np.array)(mixmat_delayed).compute()
         # only the assortativity coeff is not parallelized
         for i in range(n_shuffle):
@@ -979,7 +981,7 @@ def randomized_mixmat(
         # close workers and cluster
         client.close()
         cluster.close()
-            
+
     return mixmat_rand, assort_rand
 
 def zscore(mat, mat_rand, axis=0, return_stats=False):
@@ -1044,19 +1046,19 @@ def select_pairs_from_coords(coords_ids, pairs, how='inner', return_selector=Fal
     pairs_selected = pairs[select, :]
     return pairs_selected
 
-def sample_assort_mixmat(nodes, edges, attributes, sample_id=None ,n_shuffle=50, 
+def sample_assort_mixmat(nodes, A, attributes, sample_id=None, n_shuffle=50,
                          parallel='max', memory_limit='10GB', verbose=1):
     """
-    Computed z-scored assortativity and mixing matrix elements for 
-    a network of a single sample.
-    
+    Compute z-scored assortativity and mixing matrix elements for the network of
+    a single sample.
+
     Parameters
     ----------
     nodes : dataframe
-        Attributes of all nodes.
-    edges : dataframe
-        Edges between nodes given by their index.
-    attributes: list
+        Attributes of all nodes, aligned to the adjacency node order.
+    A : scipy.sparse.csr_matrix
+        Symmetric CSR adjacency matrix of the network.
+    attributes : list
         Categorical attributes considered in the mixing matrix.
     sample_id : str
         Name of the analyzed sample.
@@ -1068,16 +1070,16 @@ def sample_assort_mixmat(nodes, edges, attributes, sample_id=None ,n_shuffle=50,
         If int, use this number of cores.
         If 'max', use the maximum number of cores.
         If 'max-1', use the max of cores minus 1.
-    memory_limit : str (default='50GB')
+    memory_limit : str (default='10GB')
         Dask memory limit for parallelization.
-        
+
     Returns
     -------
     sample_stats : dataframe
-        Network's statistics including total number of nodes, attributes proportions,
-        assortativity and mixing matrix elements, both raw and z-scored.
+        Network's statistics including total number of nodes, attributes
+        proportions, assortativity and mixing matrix elements, raw and z-scored.
     """
-    
+
     col_sample = (['id', '# total'] +
                  ['% ' + x for x in attributes] +
                  ['assort', 'assort MEAN', 'assort STD', 'assort Z'] +
@@ -1085,19 +1087,19 @@ def sample_assort_mixmat(nodes, edges, attributes, sample_id=None ,n_shuffle=50,
                  attributes_pairs(attributes, prefix='', medfix=' - ', suffix=' MEAN') +
                  attributes_pairs(attributes, prefix='', medfix=' - ', suffix=' STD') +
                  attributes_pairs(attributes, prefix='', medfix=' - ', suffix=' Z'))
-    
+
     if sample_id is None:
         sample_id = 'None'
     # Network statistics
-    mixmat = mixing_matrix(nodes, edges, attributes)
+    mixmat = mixing_matrix(nodes, A, attributes)
     assort = attribute_ac(mixmat)
 
     # ------ Randomization ------
     np.random.seed(0)
     mixmat_rand, assort_rand = randomized_mixmat(
-        nodes, edges, attributes, 
-        n_shuffle=n_shuffle, 
-        parallel=parallel, 
+        nodes, A, attributes,
+        n_shuffle=n_shuffle,
+        parallel=parallel,
         memory_limit=memory_limit,
         verbose=verbose)
     mixmat_mean, mixmat_std, mixmat_zscore = zscore(mixmat, mixmat_rand, return_stats=True)
@@ -1115,54 +1117,54 @@ def sample_assort_mixmat(nodes, edges, attributes, sample_id=None ,n_shuffle=50,
     sample_stats = pd.DataFrame(data=sample_data, index=col_sample).T
     return sample_stats
 
-# DEPRECATED: batch computations will be performed by loading each individual network files
-def _select_nodes_edges_from_group(nodes, edges, group, groups):
+def _select_nodes_edges_from_group(nodes, A, group, groups):
     """
-    Select nodes and edges related to a given group of nodes.
-    
+    Select the nodes and the adjacency submatrix of a given group of nodes.
+
     Parameters
     ----------
     nodes : dataframe
-        Attributes of all nodes.
-    edges : dataframe
-        Edges between nodes given by their index.
-    group: int or str
-        Group of interest. 
-    groups: pd.Series
-        Group identifier of each node. 
-    
+        Attributes of all nodes, aligned to the adjacency node order.
+    A : scipy.sparse.csr_matrix
+        Symmetric CSR adjacency matrix of the full network.
+    group : int or str
+        Group of interest.
+    groups : pd.Series or array-like
+        Group identifier of each node.
+
     Returns
-    ------
+    -------
     nodes_sel : dataframe
         Nodes belonging to the group.
-    edges_sel : dataframe
-        Edges belonging to the group.
+    A_sel : scipy.sparse.csr_matrix
+        Adjacency submatrix restricted to the group's nodes.
     """
-    select = groups == group
-    nodes_sel = nodes.loc[select, :]
+    select = np.asarray(groups == group)
     nodes_ids = np.where(select)[0]
-    edges_selector = select_pairs_from_coords(nodes_ids, edges.values, return_selector=True)
-    edges_sel = edges.loc[edges_selector, :]
-    return nodes_sel, edges_sel
-    
-def batch_assort_mixmat(nodes, edges, attributes, groups, n_shuffle=50,
+    if isinstance(nodes, pd.DataFrame):
+        nodes_sel = nodes.iloc[nodes_ids]
+    else:
+        nodes_sel = np.asarray(nodes)[nodes_ids]
+    A_sel = A[nodes_ids][:, nodes_ids].tocsr()
+    return nodes_sel, A_sel
+
+def batch_assort_mixmat(nodes, A, attributes, groups, n_shuffle=50,
                         parallel_groups='max', parallel_shuffle=False, memory_limit='50GB',
                         save_intermediate_results=False, dir_save_interm='~'):
     """
-    Computed z-scored assortativity and mixing matrix elements for all
-    samples in a batch, cohort or other kind of groups.
-    
+    Compute z-scored assortativity and mixing matrix elements for all samples in
+    a batch, cohort or other kind of groups.
+
     Parameters
     ----------
     nodes : dataframe
-        Attributes of all nodes.
-    edges : dataframe
-        Edges between nodes given by their index.
-    attributes: list
+        Attributes of all nodes, aligned to the adjacency node order.
+    A : scipy.sparse.csr_matrix
+        Symmetric CSR adjacency matrix of the full network.
+    attributes : list
         Categorical attributes considered in the mixing matrix.
-    groups: pd.Series
-        Group identifier of each node. 
-        It can be a patient or sample id, chromosome number, etc...
+    groups : pd.Series
+        Group identifier of each node (patient/sample id, chromosome, etc...).
     n_shuffle : int (default=50)
         Number of attributes permutations.
     parallel_groups : bool, int or str (default="max")
@@ -1171,7 +1173,7 @@ def batch_assort_mixmat(nodes, edges, attributes, groups, n_shuffle=50,
         If int, use this number of cores.
         If 'max', use the maximum number of cores.
         If 'max-1', use the max of cores minus 1.
-    parallel_shuffle : bool, int or str (default="False)
+    parallel_shuffle : bool, int or str (default=False)
         How parallelization across shuffle rounds is performed.
         Parameter options are identical to `parallel_groups`.
     memory_limit : str (default='50GB')
@@ -1180,45 +1182,28 @@ def batch_assort_mixmat(nodes, edges, attributes, groups, n_shuffle=50,
         If True network statistics are saved for each group.
     dir_save_interm : str (default='~')
         Directory where intermediate group network statistics are saved.
-        
+
     Returns
     -------
     networks_stats : dataframe
-        Networks's statistics for all groups, including total number of nodes, 
-        attributes proportions, assortativity and mixing matrix elements, 
-        both raw and z-scored.
-    
-    Examples
-    --------
-    >>> nodes_high, edges_high = make_high_assort_net()
-    >>> nodes_low, edges_low = make_high_disassort_net()
-    >>> nodes = nodes_high.append(nodes_low, ignore_index=True)
-    >>> edges_low_shift = edges_low + nodes_high.shape[0]
-    >>> edges = edges_high.append(edges_low_shift)
-    >>> groups = pd.Series(['high'] * len(nodes_high) + ['low'] * len(nodes_low))
-    >>> net_stats = batch_assort_mixmat(nodes, edges, 
-                                        attributes=['a', 'b', 'c'], 
-                                        groups=groups, 
-                                        parallel_groups=False)
+        Networks' statistics for all groups.
     """
 
-    
-    # TODO: add selection of subset
     if not isinstance(groups, pd.Series):
         groups = pd.Series(groups).copy()
-    
+
     groups_data = []
- 
+
     if parallel_groups is False:
         for group in tqdm(groups.unique(), desc='group'):
-            # select nodes and edges of a specific group
-            nodes_sel, edges_sel = _select_nodes_edges_from_group(nodes, edges, group, groups)
+            # select nodes and adjacency submatrix of a specific group
+            nodes_sel, A_sel = _select_nodes_edges_from_group(nodes, A, group, groups)
             # compute network statistics
-            group_data = sample_assort_mixmat(nodes_sel, edges_sel, attributes, sample_id=group, 
+            group_data = sample_assort_mixmat(nodes_sel, A_sel, attributes, sample_id=group,
                                               n_shuffle=n_shuffle, parallel=parallel_shuffle, memory_limit=memory_limit)
             if save_intermediate_results:
-                group_data.to_csv(os.path.join(dir_save_interm, f'network_statistics_group_{group}.csv'), 
-                                  encoding='utf-8', 
+                group_data.to_csv(os.path.join(dir_save_interm, f'network_statistics_group_{group}.csv'),
+                                  encoding='utf-8',
                                   index=False)
             groups_data.append(group_data)
         networks_stats = pd.concat(groups_data, axis=0)
@@ -1226,7 +1211,7 @@ def batch_assort_mixmat(nodes, edges, attributes, groups, n_shuffle=50,
         from multiprocessing import cpu_count
         from dask.distributed import Client, LocalCluster
         from dask import delayed
-        
+
         # select the right number of cores
         nb_cores = cpu_count()
         if isinstance(parallel_groups, int):
@@ -1236,23 +1221,19 @@ def batch_assort_mixmat(nodes, edges, attributes, groups, n_shuffle=50,
         elif parallel_groups == 'max':
             use_cores = nb_cores
         # set up cluster and workers
-        cluster = LocalCluster(n_workers=use_cores, 
+        cluster = LocalCluster(n_workers=use_cores,
                                threads_per_worker=1,
                                memory_limit=memory_limit)
         client = Client(cluster)
-        
+
         for group in groups.unique():
-            # select nodes and edges of a specific group
-            nodes_edges_sel = delayed(_select_nodes_edges_from_group)(nodes, edges, group, groups)
-            # individual samples z-score stats are not parallelized over shuffling rounds
-            # because parallelization is already done over samples
-            group_data = delayed(sample_assort_mixmat)(nodes_edges_sel[0], nodes_edges_sel[1], attributes, sample_id=group, 
-                                                       n_shuffle=n_shuffle, parallel=parallel_shuffle) 
+            # select nodes and adjacency submatrix of a specific group
+            nodes_edges_sel = delayed(_select_nodes_edges_from_group)(nodes, A, group, groups)
+            group_data = delayed(sample_assort_mixmat)(nodes_edges_sel[0], nodes_edges_sel[1], attributes, sample_id=group,
+                                                       n_shuffle=n_shuffle, parallel=parallel_shuffle)
             groups_data.append(group_data)
-        # evaluate the parallel computation
         networks_stats = delayed(pd.concat)(groups_data, axis=0, ignore_index=True).compute()
     return networks_stats
-
 
 def make_group_network_stats(
     net_dir,
@@ -1262,24 +1243,25 @@ def make_group_network_stats(
     id_level_1,
     id_level_2=None,
     attributes_col=None,
-    use_attributes=None, 
+    use_attributes=None,
     make_onehot=False,
     n_shuffle=50,
-    parallel_shuffle=False, 
+    parallel_shuffle=False,
     memory_limit='10GB',
     save_intermediate_results=False,
     dir_save_interm=None,
     verbose=1):
     """
-    Load the network data of a specific sample group, i.e. a specific pair
-    of  id_level_1 and id_level_2, and computes its mixing matrix elements
-    and assortativity.    
+    Load the network of a specific sample group (a given pair of id_level_1 and
+    id_level_2) and compute its mixing matrix elements and assortativity. Node
+    attributes are read from a ``nodes_{group}`` file (``read_fct``/``extension``);
+    the network is loaded from a ``edges_{group}.npz`` sparse adjacency matrix.
     """
 
-    # load nodes and edges of a specific group
+    # load nodes and adjacency matrix of a specific group
     str_group = f'{id_level_1}-{data_info[0]}_{id_level_2}-{data_info[1]}'
     nodes = read_fct(net_dir / f'nodes_{str_group}.{extension}')
-    edges = read_fct(net_dir / f'edges_{str_group}.{extension}')
+    A = ty.load_network(net_dir / f'edges_{str_group}.npz')
 
     # make dummy variables for attributes (ex: phenotype) if needed
     if make_onehot:
@@ -1288,22 +1270,21 @@ def make_group_network_stats(
         use_attributes = np.unique(nodes[attributes_col])
     # compute network statistics
     group_data = sample_assort_mixmat(
-        nodes, edges, 
-        attributes=use_attributes, 
-        sample_id=str_group, 
-        n_shuffle=n_shuffle, 
-        parallel=parallel_shuffle, 
-        memory_limit=memory_limit, 
+        nodes, A,
+        attributes=use_attributes,
+        sample_id=str_group,
+        n_shuffle=n_shuffle,
+        parallel=parallel_shuffle,
+        memory_limit=memory_limit,
         verbose=verbose)
-    
+
     if save_intermediate_results:
         if dir_save_interm is None:
             dir_save_interm = net_dir / '.temp'
         dir_save_interm.mkdir(parents=True, exist_ok=True)
         group_data.to_parquet(dir_save_interm / f'network_statistics_{str_group}.parquet', index=False)
-    
-    return group_data
 
+    return group_data
 
 def groups_assort_mixmat(
     net_dir, 
@@ -1468,222 +1449,762 @@ def groups_assort_mixmat(
     
 ############ Neighbors Aggegation Statistics ############
 
-def neighbors(pairs, n):
+def neighbors(A, n):
     """
-    Return the list of neighbors of a node in a network defined 
-    by edges between pairs of nodes. 
-    
+    Return the indices of the direct neighbors of node ``n`` in a network given
+    by its CSR adjacency matrix.
+
     Parameters
     ----------
-    pairs : array_like
-        Pairs of nodes' id that define the network's edges.
+    A : scipy.sparse.csr_matrix
+        Adjacency matrix of the network.
     n : int
         The node for which we look for the neighbors.
-        
+
     Returns
     -------
-    neigh : array_like
+    neigh : np.ndarray
         The indices of neighboring nodes.
     """
-    
-    left_neigh = pairs[pairs[:,1] == n, 0]
-    right_neigh = pairs[pairs[:,0] == n, 1]
-    neigh = np.hstack( (left_neigh, right_neigh) ).flatten()
-    
-    return neigh
+    if not isinstance(A, csr_matrix):
+        A = csr_matrix(A)
+    start, end = A.indptr[n], A.indptr[n + 1]
+    # ignore explicitly stored zeros, which are not edges
+    return A.indices[start:end][A.data[start:end] != 0]
 
-def neighbors_k_order(pairs, n, order):
+
+def neighbors_k_order(A, n, order):
     """
-    Return the list of up the kth neighbors of a node 
-    in a network defined by edges between pairs of nodes
-    
+    Return the neighbors of node ``n`` up to the kth order, grouped by order, in
+    a network given by its CSR adjacency matrix.
+
     Parameters
     ----------
-    pairs : array_like
-        Pairs of nodes' id that define the network's edges.
+    A : scipy.sparse.csr_matrix
+        Adjacency matrix of the network.
     n : int
         The node for which we look for the neighbors.
     order : int
         Max order of neighbors.
-        
+
     Returns
     -------
     all_neigh : list
-        The list of lists of 1D array neighbor and the corresponding order
-    
-    
+        List of ``[array_of_node_indices, order]`` pairs, order 0 being the node
+        itself.
+
     Examples
     --------
-    >>> pairs = np.array([[0, 10],
-                        [0, 20],
-                        [0, 30],
-                        [10, 110],
-                        [10, 210],
-                        [10, 310],
-                        [20, 120],
-                        [20, 220],
-                        [20, 320],
-                        [30, 130],
-                        [30, 230],
-                        [30, 330],
-                        [10, 20],
-                        [20, 30],
-                        [30, 10],
-                        [310, 120],
-                        [320, 130],
-                        [330, 110]])
-    >>> neighbors_k_order(pairs, 0, 2)
-    [[array([0]), 0],
-     [array([10, 20, 30]), 1],
-     [array([110, 120, 130, 210, 220, 230, 310, 320, 330]), 2]]
+    >>> A = ty.vectors_to_csr(np.array([[0, 10], [0, 20], [0, 30]]))
+    >>> neighbors_k_order(A, 0, 1)
+    [[array([0]), 0], [array([10, 20, 30]), 1]]
     """
-    
-    # all_neigh stores all the unique neighbors and their oder
     all_neigh = [[np.array([n]), 0]]
     unique_neigh = np.array([n])
-    
+
     for k in range(order):
-        # detected neighbor nodes at the previous order
         last_neigh = all_neigh[k][0]
         k_neigh = []
         for node in last_neigh:
-            # aggregate arrays of neighbors for each previous order neighbor
-            neigh = np.unique(neighbors(pairs, node))
-            k_neigh.append(neigh)
-        # aggregate all unique kth order neighbors
+            k_neigh.append(neighbors(A, node))
         if len(k_neigh) > 0:
             k_unique_neigh = np.unique(np.concatenate(k_neigh, axis=0))
-            # select the kth order neighbors that have never been detected in previous orders
+            # keep only neighbors not detected at a previous order
             keep_neigh = np.in1d(k_unique_neigh, unique_neigh, invert=True)
             k_unique_neigh = k_unique_neigh[keep_neigh]
-            # register the kth order unique neighbors along with their order
-            all_neigh.append([k_unique_neigh, k+1])
-            # update array of unique detected neighbors
+            all_neigh.append([k_unique_neigh, k + 1])
             unique_neigh = np.concatenate([unique_neigh, k_unique_neigh], axis=0)
         else:
             break
-        
+
     return all_neigh
+
 
 def flatten_neighbors(all_neigh):
     """
-    Convert the list of neighbors 1D arrays with their order into
-    a single 1D array of neighbors.
+    Convert the list of per-order neighbor arrays from :func:`neighbors_k_order`
+    into a single 1D array of node indices (including the node itself).
 
     Parameters
     ----------
     all_neigh : list
-        The list of lists of 1D array neighbor and the corresponding order.
+        Output of :func:`neighbors_k_order`.
 
     Returns
     -------
-    flat_neigh : array_like
-        The indices of neighboring nodes.
-        
-    Examples
-    --------
-    >>> all_neigh = [[np.array([0]), 0],
-                     [np.array([10, 20, 30]), 1],
-                     [np.array([110, 120, 130, 210, 220, 230, 310, 320, 330]), 2]]
-    >>> flatten_neighbors(all_neigh)
-    array([  0,  10,  20,  30, 110, 120, 130, 210, 220, 230, 310, 320, 330])
-        
-    Notes
-    -----
-    For future features it should return a 2D array of
-    nodes and their respective order.
+    flat_neigh : np.ndarray
+        The indices of all neighboring nodes.
     """
-    
-    list_neigh = []
-    for neigh, order in all_neigh:
-        list_neigh.append(neigh)
-    flat_neigh = np.concatenate(list_neigh, axis=0)
+    return np.concatenate([neigh for neigh, order in all_neigh], axis=0)
 
-    return flat_neigh
 
-def make_features_NAS(X, pairs, order=1, var_names=None, stat_funcs='default', stat_names='default', var_sep=' '):
+class _NASStat:
     """
-    Compute the statistics on aggregated variables across
-    the k order neighbors of each node in a network.
+    Parsed specification of one Neighbors Aggregation Statistic.
+
+    Attributes
+    ----------
+    name : str
+        Default name of the statistic, used in column names.
+    kind : str
+        One of the vectorized kinds ('sum', 'count', 'mean', 'var', 'std',
+        'min', 'max', 'median', 'quantile', 'iqr', 'mad', 'skew', 'kurtosis')
+        or 'custom' for statistics only computable with the per-node loop.
+    nan : bool
+        If True, NaN values are ignored (``np.nan*`` / ``nan_policy='omit'``).
+    params : dict
+        Extra parameters of the kind (ddof, q, bias, fisher, scale...).
+    func : callable
+        Reference function ``func(X_neigh, axis=0)`` used by the per-node loop.
+    """
+    _LINEAR = ('sum', 'count', 'mean', 'var', 'std')
+
+    def __init__(self, name, kind, nan, params, func):
+        self.name = name
+        self.kind = kind
+        self.nan = nan
+        self.params = params
+        self.func = func
+
+    @property
+    def is_linear(self):
+        return self.kind in self._LINEAR
+
+    def __repr__(self):
+        return f"_NASStat(name={self.name!r}, kind={self.kind!r}, nan={self.nan}, params={self.params})"
+
+
+class _NASUnsupported(Exception):
+    """Raised internally when a known callable is bound to unsupported arguments."""
+
+
+def _nas_count(x, axis=0):
+    """Number of values along ``axis`` (neighborhood size)."""
+    return np.full(np.delete(x.shape, axis), x.shape[axis], dtype=float)
+
+
+def _nas_nancount(x, axis=0):
+    """Number of non-NaN values along ``axis``."""
+    return np.sum(~np.isnan(x), axis=axis).astype(float)
+
+
+# scale constants used by scipy.stats.iqr / median_abs_deviation for scale='normal'
+_NAS_IQR_NORMAL_SCALE = 1.3489795003921634   # special.erfinv(0.5) * 2.0 * math.sqrt(2.0)
+_NAS_MAD_NORMAL_SCALE = 0.6744897501960817   # special.ndtri(0.75)
+
+_NAS_STR_RE = re.compile(r'^(nan)?(sum|count|mean|std|var|min|max|median|iqr|mad|skew|kurtosis)$')
+_NAS_QUANT_RE = re.compile(r'^(nan)?([pq])(\d+(?:\.\d*)?|\.\d+)$')
+
+
+def _nas_reference_func(kind, nan, params):
+    """
+    Build the numpy / scipy function that defines a statistic, used by the
+    per-node loop (``fast=False``) and as the ground truth of the fast kernels.
+    """
+    if kind == 'count':
+        return _nas_nancount if nan else _nas_count
+    if kind in ('sum', 'mean', 'min', 'max', 'median'):
+        return getattr(np, ('nan' if nan else '') + kind)
+    if kind in ('std', 'var'):
+        f = getattr(np, ('nan' if nan else '') + kind)
+        ddof = params.get('ddof', 0)
+        return f if ddof == 0 else partial(f, ddof=ddof)
+    if kind == 'quantile':
+        return partial(np.nanquantile if nan else np.quantile, q=params['q'])
+    nan_policy = 'omit' if nan else 'propagate'
+    if kind == 'iqr':
+        return partial(stats.iqr, rng=(100 * params['q_lo'], 100 * params['q_hi']),
+                       scale=params['scale'], nan_policy=nan_policy)
+    if kind == 'mad':
+        return partial(stats.median_abs_deviation, scale=params['scale'], nan_policy=nan_policy)
+    if kind == 'skew':
+        return partial(stats.skew, bias=params['bias'], nan_policy=nan_policy)
+    if kind == 'kurtosis':
+        return partial(stats.kurtosis, fisher=params['fisher'], bias=params['bias'],
+                       nan_policy=nan_policy)
+    raise ValueError(f"unknown statistic kind {kind!r}")
+
+
+def _nas_default_params(kind):
+    return {
+        'iqr': {'q_lo': 0.25, 'q_hi': 0.75, 'scale': 1.0},
+        'mad': {'scale': 1.0},
+        'skew': {'bias': True},
+        'kurtosis': {'fisher': True, 'bias': True},
+        'std': {'ddof': 0},
+        'var': {'ddof': 0},
+    }.get(kind, {})
+
+
+def _nas_parse_string(s):
+    """Parse a statistic name such as 'mean', 'nanmax', 'p90', 'q0.25' or 'nanmad'."""
+    m = _NAS_STR_RE.match(s)
+    if m is not None:
+        nan, kind = m.group(1) is not None, m.group(2)
+        params = _nas_default_params(kind)
+        return _NASStat(s, kind, nan, params, _nas_reference_func(kind, nan, params))
+    m = _NAS_QUANT_RE.match(s)
+    if m is not None:
+        nan, pq, val = m.group(1) is not None, m.group(2), float(m.group(3))
+        # same arithmetic as np.percentile: q / 100
+        q = float(np.true_divide(val, 100)) if pq == 'p' else val
+        if not 0 <= q <= 1:
+            raise ValueError(f"statistic {s!r}: percentiles must be in [0, 100], quantiles in [0, 1]")
+        params = {'q': q}
+        return _NASStat(s, 'quantile', nan, params, _nas_reference_func('quantile', nan, params))
+    raise ValueError(
+        f"unknown statistic {s!r}. Valid names are sum, count, mean, std, var, min, max, "
+        "median, iqr, mad, skew, kurtosis, p<percentile> (e.g. 'p90'), q<quantile> "
+        "(e.g. 'q0.25'), each optionally prefixed by 'nan' (e.g. 'nanmean').")
+
+
+def _nas_callable_table():
+    """Known numpy / scipy callables mapped to (kind, nan) of their fast kernel."""
+    return {
+        np.sum: ('sum', False), np.nansum: ('sum', True),
+        np.mean: ('mean', False), np.nanmean: ('mean', True),
+        np.std: ('std', False), np.nanstd: ('std', True),
+        np.var: ('var', False), np.nanvar: ('var', True),
+        np.min: ('min', False), np.amin: ('min', False), np.nanmin: ('min', True),
+        np.max: ('max', False), np.amax: ('max', False), np.nanmax: ('max', True),
+        np.median: ('median', False), np.nanmedian: ('median', True),
+        np.percentile: ('percentile', False), np.nanpercentile: ('percentile', True),
+        np.quantile: ('quantile', False), np.nanquantile: ('quantile', True),
+        stats.iqr: ('iqr', None),
+        stats.median_abs_deviation: ('mad', None),
+        stats.skew: ('skew', None),
+        stats.kurtosis: ('kurtosis', None),
+    }
+
+
+def _nas_format_number(x):
+    return f"{x:g}"
+
+
+def _nas_parse_callable(f):
+    """Map a callable (possibly a ``functools.partial``) to a statistic spec."""
+    base, args, kwargs = f, (), {}
+    if isinstance(f, partial):
+        base, args, kwargs = f.func, tuple(f.args), dict(f.keywords)
+    custom_name = getattr(base, '__name__', type(base).__name__)
+    custom = _NASStat(custom_name, 'custom', False, {}, f)
+    try:
+        entry = _nas_callable_table().get(base)
+    except TypeError:  # unhashable callable
+        entry = None
+    if entry is None:
+        return custom
+    kind, nan = entry
+    params = _nas_default_params(kind)
+    try:
+        if kind in ('percentile', 'quantile'):
+            if args:
+                # positional arguments of a partial bind the data `a`, not `q`
+                raise _NASUnsupported
+            if 'q' in kwargs:
+                q = kwargs.pop('q')
+            else:
+                raise ValueError(
+                    f"np.{base.__name__} needs `q`: use e.g. functools.partial(np.{base.__name__}, q=...) "
+                    "or a string like 'p90' / 'q0.9'.")
+            if kwargs.pop('method', 'linear') != 'linear':
+                raise _NASUnsupported
+            q = np.asarray(q, dtype=float)
+            if q.ndim != 0:
+                raise ValueError("only a scalar `q` is supported, pass one statistic per percentile")
+            if kind == 'percentile':
+                name = 'p' + _nas_format_number(float(q))
+                q = np.true_divide(q, 100)
+            else:
+                name = 'q' + _nas_format_number(float(q))
+            q = float(q)
+            if not 0 <= q <= 1:
+                raise ValueError(f"`q` out of range for np.{base.__name__}")
+            params = {'q': q}
+            name = ('nan' if nan else '') + name
+            kind = 'quantile'
+        else:
+            if args:
+                raise _NASUnsupported
+            if kind in ('std', 'var'):
+                params['ddof'] = kwargs.pop('ddof', 0)
+            if nan is None:  # scipy functions
+                nan_policy = kwargs.pop('nan_policy', 'propagate')
+                if nan_policy not in ('propagate', 'omit'):
+                    raise _NASUnsupported
+                nan = nan_policy == 'omit'
+            if kind == 'iqr':
+                rng = kwargs.pop('rng', (25, 75))
+                if len(rng) != 2 or kwargs.pop('interpolation', 'linear') != 'linear':
+                    raise _NASUnsupported
+                lo, hi = sorted(rng)
+                params['q_lo'] = float(np.true_divide(lo, 100))
+                params['q_hi'] = float(np.true_divide(hi, 100))
+                scale = kwargs.pop('scale', 1.0)
+                if isinstance(scale, str):
+                    if scale.lower() != 'normal':
+                        raise ValueError(f"{scale} not a valid scale for `iqr`")
+                    scale = _NAS_IQR_NORMAL_SCALE
+                params['scale'] = scale
+            elif kind == 'mad':
+                if kwargs.pop('center', np.median) is not np.median:
+                    raise _NASUnsupported
+                scale = kwargs.pop('scale', 1.0)
+                if isinstance(scale, str):
+                    if scale.lower() != 'normal':
+                        raise ValueError(f"{scale} is not a valid scale value.")
+                    scale = _NAS_MAD_NORMAL_SCALE
+                params['scale'] = scale
+            elif kind == 'skew':
+                params['bias'] = kwargs.pop('bias', True)
+            elif kind == 'kurtosis':
+                params['fisher'] = kwargs.pop('fisher', True)
+                params['bias'] = kwargs.pop('bias', True)
+            name = ('nan' if nan else '') + kind
+        if args or kwargs:
+            raise _NASUnsupported
+    except _NASUnsupported:
+        return custom
+    return _NASStat(name, kind, nan, params, f)
+
+
+def _nas_parse_stats(stat_funcs):
+    """Normalize ``stat_funcs`` into a list of :class:`_NASStat`."""
+    if isinstance(stat_funcs, str):
+        stat_funcs = ['mean', 'std'] if stat_funcs == 'default' else stat_funcs.split('-')
+    elif callable(stat_funcs) or not hasattr(stat_funcs, '__iter__'):
+        stat_funcs = [stat_funcs]
+    specs = []
+    for f in stat_funcs:
+        if isinstance(f, str):
+            specs.append(_nas_parse_string(f))
+        elif callable(f):
+            specs.append(_nas_parse_callable(f))
+        else:
+            raise TypeError(f"statistics must be strings or callables, got {f!r}")
+    return specs
+
+
+class _LazyArrays(dict):
+    """
+    Dict computing each missing entry once, from ``factories[key](self)``.
+
+    Used instead of a recursive closure: a closure referring to itself forms a
+    reference cycle that keeps the (large) cached arrays alive until Python's
+    cyclic garbage collector runs, which is triggered by object counts, not
+    memory size.
+    """
+
+    def __init__(self, factories):
+        super().__init__()
+        self._factories = factories
+
+    def __missing__(self, key):
+        value = self[key] = self._factories[key](self)
+        return value
+
+
+def _nas_linear_stats(Nkf, X, counts, specs, nan_present, out):
+    """
+    Statistics that are linear in the data, computed for all nodes at once with
+    sparse products of the neighborhood matrix: ``Nk @ X``, ``Nk @ X**2``.
+
+    Results are written in ``out``, a list of ``(n_nodes, n_var)`` arrays (or
+    views), one per statistic. Returns a boolean ``(n_nodes,)`` array flagging
+    nodes having an all-NaN neighborhood for a nan-statistic.
+    """
+    get = _LazyArrays({
+        'S': lambda c: Nkf @ X,
+        'S2': lambda c: Nkf @ (X * X),
+        'valid': lambda c: ~np.isnan(X),
+        'X0': lambda c: np.where(c['valid'], X, 0.0) if nan_present else X,
+        'nS': lambda c: Nkf @ c['X0'] if nan_present else c['S'],
+        'nS2': lambda c: Nkf @ (c['X0'] * c['X0']) if nan_present else c['S2'],
+        'ncnt': lambda c: (Nkf @ c['valid'].astype(float) if nan_present
+                           else np.broadcast_to(counts[:, np.newaxis], X.shape)),
+    }).__getitem__
+
+    c = counts[:, np.newaxis]
+    all_nan = np.zeros(X.shape[0], dtype=bool)
+    for spec, res in zip(specs, out):
+        if spec.nan:
+            S, S2, cnt = (lambda: get('nS')), (lambda: get('nS2')), get('ncnt')
+            if spec.kind not in ('sum', 'count'):
+                all_nan |= (cnt == 0).any(axis=1)
+        else:
+            S, S2, cnt = (lambda: get('S')), (lambda: get('S2')), c
+        # results are computed in place in `res` to limit temporary arrays
+        if spec.kind == 'count':
+            res[...] = cnt
+        elif spec.kind == 'sum':
+            res[...] = S()
+        elif spec.kind == 'mean':
+            np.divide(S(), cnt, out=res)
+        else:  # var / std
+            ddof = spec.params.get('ddof', 0)
+            mean = S() / cnt
+            mean *= mean
+            # sum of squared deviations, (E[x^2] - E[x]^2) * n, clipped for rounding
+            np.divide(S2(), cnt, out=res)
+            res -= mean
+            del mean
+            np.maximum(res, 0, out=res)
+            res *= cnt
+            dof = cnt - ddof
+            if spec.nan:
+                # np.nanvar sets NaN when the degrees of freedom are <= 0
+                res /= np.where(dof > 0, dof, 1)
+                np.copyto(res, np.nan, where=np.broadcast_to(dof <= 0, res.shape))
+            else:
+                # np.var divides by max(n - ddof, 0)
+                res /= np.maximum(dof, 0)
+            if spec.kind == 'std':
+                np.sqrt(res, out=res)
+    return all_nan
+
+
+def _block_take(Gs, pos):
+    """``Gs[r, pos[r, v], v]`` for a ``(r, l, v)`` array and ``(r, v)`` positions."""
+    return np.take_along_axis(Gs, pos[:, np.newaxis, :], axis=1)[:, 0, :]
+
+
+def _block_quantile(Gs, n, q):
+    """
+    Quantile ``q`` along axis 1 of the sorted ``(r, l, v)`` array ``Gs`` (NaNs
+    last), with numpy's default 'linear' method. ``n`` is the number of values
+    used per ``(r, v)`` (non-NaN values for nan-statistics).
+    """
+    vi = (n - 1) * q
+    prev = np.floor(vi)
+    gamma = vi - prev
+    prev = prev.astype(np.intp)
+    above = vi >= n - 1
+    nxt = np.where(above, n - 1, prev + 1)
+    prev = np.where(above, n - 1, prev)
+    # n == 0 (all-NaN) gives negative positions, masked by the caller
+    a = _block_take(Gs, np.maximum(prev, 0))
+    b = _block_take(Gs, np.maximum(nxt, 0))
+    # numpy's _lerp
+    diff_b_a = b - a
+    res = a + diff_b_a * gamma
+    np.subtract(b, diff_b_a * (1 - gamma), out=res, where=gamma >= 0.5)
+    return res
+
+
+def _block_median(Gs, n):
+    """Median along axis 1 of the sorted ``(r, l, v)`` array ``Gs`` (NaNs last)."""
+    odd = n % 2 == 1
+    half = n // 2  # middle index for odd n, upper middle for even n
+    hi = _block_take(Gs, half)
+    lo = _block_take(Gs, np.where(odd, half, np.maximum(half - 1, 0)))
+    # numpy's median averages the two middle values for even sizes
+    return np.where(odd, hi, (lo + hi) / 2)
+
+
+def _nas_gather_block(G, specs, nan_present):
+    """
+    Order and moment statistics of a block of nodes sharing the same
+    neighborhood size ``l``: ``G[r, :, :]`` holds the ``(l, n_var)`` data of
+    the neighbors of the block's ``r``-th node.
+    """
+    r, l, v = G.shape
+    get = _LazyArrays({
+        'isnan': lambda c: np.isnan(G),
+        'nan_any': lambda c: c['isnan'].any(axis=1),
+        'nvalid': lambda c: l - c['isnan'].sum(axis=1),
+        'sorted': lambda c: np.sort(G, axis=1),  # NaNs last
+        'mean': lambda c: np.mean(G, axis=1),
+        'nanmean': lambda c: (np.where(c['isnan'], 0.0, G).sum(axis=1) / c['nvalid']
+                              if nan_present else c['mean']),
+    }).__getitem__
+
+    full = np.full((r, v), l)
+
+    def count(spec):
+        return get('nvalid') if (spec.nan and nan_present) else full
+
+    def propagate(spec, res):
+        # non-nan statistics are NaN as soon as a NaN is in the neighborhood
+        if nan_present and not spec.nan:
+            res = np.where(get('nan_any'), np.nan, res)
+        return res
+
+    out = []
+    for spec in specs:
+        k = spec.kind
+        if k == 'min':
+            res = (np.fmin if spec.nan else np.minimum).reduce(G, axis=1)
+        elif k == 'max':
+            res = (np.fmax if spec.nan else np.maximum).reduce(G, axis=1)
+        elif k in ('median', 'quantile', 'iqr'):
+            n = count(spec)
+            Gs = get('sorted')
+            if k == 'median':
+                res = _block_median(Gs, n)
+            elif k == 'quantile':
+                res = _block_quantile(Gs, n, spec.params['q'])
+            else:
+                res = (_block_quantile(Gs, n, spec.params['q_hi'])
+                       - _block_quantile(Gs, n, spec.params['q_lo']))
+                if spec.params['scale'] != 1.0:
+                    res = res / spec.params['scale']
+            res = propagate(spec, res)
+        elif k == 'mad':
+            n = count(spec)
+            med = propagate(spec, _block_median(get('sorted'), n))
+            D = np.sort(np.abs(G - med[:, np.newaxis, :]), axis=1)
+            res = propagate(spec, _block_median(D, n)) / spec.params['scale']
+            del D
+        elif k in ('skew', 'kurtosis'):
+            n = count(spec)
+            mean = get('nanmean' if spec.nan else 'mean')
+            d = G - mean[:, np.newaxis, :]
+            if spec.nan and nan_present:
+                d = np.where(get('isnan'), 0.0, d)
+            d2 = d * d
+            m2 = d2.sum(axis=1) / n
+            if k == 'skew':
+                m = (d2 * d).sum(axis=1) / n
+                power = 1.5
+            else:
+                m = (d2 * d2).sum(axis=1) / n
+                power = 2.0
+            del d, d2
+            # same zero-variance criterion as scipy
+            zero = m2 <= (np.finfo(m2.dtype).resolution * mean) ** 2
+            res = np.where(zero, np.nan, m / m2 ** power)
+            if not spec.params['bias']:
+                nf = n.astype(float)
+                if k == 'skew':
+                    corr = np.sqrt((nf - 1.0) * nf) / (nf - 2.0) * m / m2 ** 1.5
+                    res = np.where(~zero & (n > 2), corr, res)
+                else:
+                    corr = 1.0 / (nf - 2) / (nf - 3) * ((nf ** 2 - 1.0) * m / m2 ** 2.0
+                                                        - 3 * (nf - 1) ** 2.0) + 3.0
+                    res = np.where(~zero & (n > 3), corr, res)
+            if k == 'kurtosis' and spec.params['fisher']:
+                res = res - 3
+            res = propagate(spec, res)
+        else:
+            raise ValueError(f"not a gather statistic: {k!r}")
+        if spec.nan and nan_present:
+            res = np.where(get('nvalid') == 0, np.nan, res)
+        out.append(res)
+
+    if nan_present and any(s.nan for s in specs):
+        all_nan = (get('nvalid') == 0).any(axis=1)
+    else:
+        all_nan = np.zeros(r, dtype=bool)
+    return out, all_nan
+
+
+def _nas_gather_stats(X, Nk, specs, nan_present, max_memory_mb, out):
+    """
+    Order / moment statistics for all nodes. Nodes are grouped by neighborhood
+    size ``l`` so that each group's gathered neighborhoods form a regular
+    ``(n_nodes_in_group, l, n_var)`` array, processed in chunks of nodes
+    bounded by ``max_memory_mb``. Results are written in ``out``, a list of
+    ``(n_nodes, n_var)`` arrays (or views), one per statistic. Returns a
+    boolean array flagging nodes with an all-NaN neighborhood for a
+    nan-statistic.
+    """
+    nb_obs, nb_var = X.shape
+    # number of float64 arrays of the gathered block's size alive at once
+    n_arrays = 4
+    if any(s.kind in ('median', 'quantile', 'iqr', 'mad') for s in specs):
+        n_arrays += 1  # sorted copy
+    if any(s.kind == 'mad' for s in specs):
+        n_arrays += 2  # absolute deviations and their sorted copy
+    budget_elems = max(1, int(max_memory_mb * 2 ** 20 / (8 * n_arrays)))
+
+    all_nan = np.zeros(nb_obs, dtype=bool)
+    indptr, indices = Nk.indptr, Nk.indices
+    sizes = np.diff(indptr)
+    for l in np.unique(sizes):
+        rows = np.flatnonzero(sizes == l)
+        step = max(1, budget_elems // (int(l) * max(nb_var, 1)))
+        for c0 in range(0, len(rows), step):
+            rws = rows[c0:c0 + step]
+            idx = indices[indptr[rws][:, np.newaxis] + np.arange(l)]
+            G = X[idx]  # (len(rws), l, nb_var)
+            res, an = _nas_gather_block(G, specs, nan_present)
+            for o, r in zip(out, res):
+                o[rws] = r
+            all_nan[rws] = an
+            del G, res
+    return all_nan
+
+
+def make_features_NAS(X, A, order=1, var_names=None, stat_funcs='default',
+                      stat_names='default', var_sep=' ', fast=True, max_memory_mb=512):
+    """
+    Compute statistics on variables aggregated across the neighbors (up to a
+    given order, including the node itself) of each node in a network.
+
+    The neighborhood membership matrix ``N = (A + I)^order`` (booleanized) gives,
+    for each node, the set of nodes within ``order`` hops.
+
+    Known statistics are computed for all nodes at once (vectorized "fast path"):
+
+    - ``sum``, ``count``, ``mean``, ``var``, ``std`` with sparse products
+      ``N @ X`` and ``N @ X**2``. ``var``/``std`` use ``E[x^2] - E[x]^2``, which
+      loses precision when values are large compared to their spread (not an
+      issue for transformed omics data, e.g. log or CLR).
+    - ``min``, ``max``, ``median``, percentiles / quantiles, ``iqr``, ``mad``,
+      ``skew``, ``kurtosis`` on the gathered neighborhoods ``X[N.indices]``
+      (segmented reductions and sorts), processed in chunks of nodes so that
+      memory stays around ``max_memory_mb``.
+
+    Results match numpy / scipy with their default arguments (``ddof=0``,
+    ``method='linear'`` percentiles, ``bias=True``, ``fisher=True``, ``scale=1``)
+    up to floating point rounding. Other functions, or known functions bound to
+    unsupported arguments, are computed with a per-node loop (slower), with a
+    warning.
 
     Parameters
     ----------
     X : array_like
-        The data on which to compute statistics (mean, std, ...).
-    pairs : array_like
-        Pairs of nodes' id that define the network's edges.
+        Node data on which statistics are computed, shape ``(n_nodes, n_var)``.
+    A : scipy.sparse.csr_matrix
+        Symmetric CSR adjacency matrix of the network.
     order : int
-        Max order of neighbors.
+        Max order of neighbors used to build each node's neighborhood. 0 means
+        the node alone. For an asymmetric ``A``, row ``i`` aggregates over its
+        out-neighbors (non-zero entries of ``A[i, :]``) along directed paths.
     var_names : list
-        Names of variables of X.
-    stat_funcs : str or list of functions
-        Statistics functions to use on aggregated data. If 'default' np.mean and np.std are use.
-        All functions are used with the `axis=0` argument.
+        Names of the variables (columns of X).
+    stat_funcs : str, callable or list of str / callables
+        Statistics applied to each neighborhood. If 'default', mean and std are
+        used. Statistics can be given:
+
+        - as strings: 'sum', 'count', 'mean', 'std', 'var', 'min', 'max',
+          'median', 'iqr', 'mad', 'skew', 'kurtosis', 'p<percentile>' (e.g.
+          'p90', 'p2.5'), 'q<quantile>' (e.g. 'q0.25'), each with an optional
+          'nan' prefix to ignore NaN values (e.g. 'nanmean', 'nanp90').
+          'nancount' is the number of non-NaN values. A single string can hold
+          several statistics separated by '-', e.g. 'mean-max-p90'.
+        - as numpy / scipy functions: ``np.sum``, ``np.mean``, ``np.std``,
+          ``np.var``, ``np.min``, ``np.max``, ``np.median``, their ``np.nan*``
+          variants, ``scipy.stats.iqr``, ``scipy.stats.median_abs_deviation``,
+          ``scipy.stats.skew``, ``scipy.stats.kurtosis``, possibly bound to
+          arguments with ``functools.partial``, e.g.
+          ``partial(np.percentile, q=90)``, ``partial(np.std, ddof=1)``,
+          ``partial(scipy.stats.skew, bias=False, nan_policy='omit')``.
+        - as any other function ``f(X_neigh, axis=0)`` returning one value per
+          variable (per-node loop).
     stat_names : str or list of str
-        Names of the statistical functions used on aggregated data.
-        If 'default' 'mean' and 'std' are used.
+        Names of the statistics. If 'default', names are derived from the
+        statistics ('mean', 'max', 'p90', 'nanstd', function names...).
     var_sep : str
-        Separation between variables names and statistical functions names.
-        Default is ' '.
+        Separator between variable names and statistic names. Default ' '.
+    fast : bool
+        If False, compute all statistics with the per-node loop and the
+        reference numpy / scipy functions (for debugging or cross-checks).
+    max_memory_mb : float
+        Approximate memory budget, in MB, of each chunk of gathered
+        neighborhoods used by order / moment statistics.
 
     Returns
     -------
     nas : dataframe
         Neighbors Aggregation Statistics of X.
-        
+
     Examples
     --------
     >>> x = np.arange(5)
     >>> X = x[np.newaxis,:] + x[:,np.newaxis] * 10
-    >>> pairs = np.array([[0, 1],
-                          [2, 3],
-                          [3, 4]])
-    >>> nas = make_features_NAS(X, pairs, stat_funcs=[np.mean, np.max], stat_names=['mean', 'max'], var_sep=' - ')
+    >>> A = ty.vectors_to_csr(np.array([[0, 1], [2, 3], [3, 4]]), n_nodes=5)
+    >>> nas = make_features_NAS(X, A, stat_funcs=[np.mean, np.max], var_sep=' - ')
     >>> nas.values
     array([[ 5.,  6.,  7.,  8.,  9., 10., 11., 12., 13., 14.],
            [ 5.,  6.,  7.,  8.,  9., 10., 11., 12., 13., 14.],
            [25., 26., 27., 28., 29., 30., 31., 32., 33., 34.],
            [30., 31., 32., 33., 34., 40., 41., 42., 43., 44.],
            [35., 36., 37., 38., 39., 40., 41., 42., 43., 44.]])
+    >>> list(nas.columns[[0, 5]])
+    ['0 - mean', '0 - max']
     """
-    
-    nb_obs = X.shape[0]
-    nb_var = X.shape[1]
-    if stat_funcs == 'default':
-        stat_funcs = [np.mean, np.std]
-    elif not hasattr(stat_funcs, '__iter__'):
-        # check if a single function has been passed
-        stat_funcs = [stat_funcs]
-    if stat_names == 'default':
-        stat_names = ['mean', 'std']
-    elif isinstance(stat_names, str):
-        if '-' in stat_names:
-            stat_names = stat_names.split('-')
-        else:
-            stat_names = [stat_names]
-    nb_funcs = len(stat_funcs)
-    nas = np.zeros((nb_obs, nb_var*nb_funcs))
+    X = np.asarray(X, dtype=float)
+    nb_obs, nb_var = X.shape
 
-    # check if other info as source and target are in pairs and clean array
-    if pairs.shape[1] > 2:
-        print("Trimmimg additonnal columns in `pairs`")
-        pairs = pairs[:, :2].astype(int)
-    
-    for i in range(nb_obs):
-        all_neigh = neighbors_k_order(pairs, n=i, order=order)
-        neigh = flatten_neighbors(all_neigh)
-        for j, (stat_func, stat_name) in enumerate(zip(stat_funcs, stat_names)):
-            nas[i, j*nb_var : (j+1)*nb_var] = stat_func(X[neigh,:], axis=0)
-        
+    # parse statistics and their names
+    specs = _nas_parse_stats(stat_funcs)
+    if isinstance(stat_names, str):
+        if stat_names == 'default':
+            stat_names = [s.name for s in specs]
+        else:
+            stat_names = stat_names.split('-') if '-' in stat_names else [stat_names]
+    stat_names = list(stat_names)
+    if len(stat_names) != len(specs):
+        raise ValueError(f"{len(specs)} statistics but {len(stat_names)} names: {stat_names}")
+
+    # neighborhood membership matrix: N[i, j] = True if j is within `order` hops
+    # of i, including i itself.
+    if order < 0:
+        raise ValueError(f"order must be >= 0, got {order}")
+    # accept any sparse format, and drop explicitly stored zeros (not edges)
+    A = csr_matrix(A, copy=True)
+    A.eliminate_zeros()
+    N = (eye(nb_obs, dtype=bool, format='csr') + A.astype(bool)).astype(bool)
+    if order == 0:
+        # neighborhood restricted to the node itself
+        Nk = eye(nb_obs, dtype=bool, format='csr')
+    else:
+        Nk = N
+        for _ in range(order - 1):
+            Nk = (Nk @ N).astype(bool)
+    Nk = Nk.tocsr()
+    Nk.eliminate_zeros()
+    counts = np.asarray(Nk.sum(axis=1)).ravel().astype(float)
+
+    # dispatch statistics to the vectorized kernels or the per-node loop
+    if fast:
+        slow = [j for j, s in enumerate(specs) if s.kind == 'custom']
+        if slow:
+            warnings.warn(
+                "make_features_NAS: no vectorized implementation for statistic(s) "
+                f"{[stat_names[j] for j in slow]} (unknown function or unsupported "
+                "arguments), using the slower per-node loop.", UserWarning, stacklevel=2)
+    else:
+        slow = list(range(len(specs)))
+    linear = [j for j, s in enumerate(specs) if j not in slow and s.is_linear]
+    gather = [j for j, s in enumerate(specs) if j not in slow and not s.is_linear]
+    nan_present = bool(np.isnan(X).any())
+
+    nas = np.zeros((nb_obs, nb_var * len(specs)))
+    all_nan = np.zeros(nb_obs, dtype=bool)
+    with np.errstate(all='ignore'):
+        if linear:
+            Nkf = Nk.astype(float)
+            all_nan |= _nas_linear_stats(
+                Nkf, X, counts, [specs[j] for j in linear], nan_present,
+                out=[nas[:, j * nb_var:(j + 1) * nb_var] for j in linear])
+            del Nkf
+        if gather:
+            all_nan |= _nas_gather_stats(
+                X, Nk, [specs[j] for j in gather], nan_present, max_memory_mb,
+                out=[nas[:, j * nb_var:(j + 1) * nb_var] for j in gather])
+    if fast and all_nan.any():
+        warnings.warn(
+            f"make_features_NAS: {int(all_nan.sum())} node(s) have a neighborhood with only NaN "
+            "values for some variable(s); their NaN-ignoring statistics are NaN.",
+            RuntimeWarning, stacklevel=2)
+
+    if slow:
+        # per-node loop: gather each node's neighborhood from Nk's rows
+        for i in range(nb_obs):
+            neigh = Nk.indices[Nk.indptr[i]:Nk.indptr[i + 1]]
+            Xn = X[neigh, :]
+            for j in slow:
+                nas[i, j * nb_var:(j + 1) * nb_var] = specs[j].func(Xn, axis=0)
+
     if var_names is None:
         var_names = [str(i) for i in range(nb_var)]
     columns = []
     for stat_name in stat_names:
         stat_str = var_sep + stat_name
-        columns = columns + [var + stat_str for var in var_names]
-    nas = pd.DataFrame(data=nas, columns=columns)
-    
-    return nas
+        columns += [var + stat_str for var in var_names]
+    return pd.DataFrame(data=nas, columns=columns)
 
 
 def make_features_STAGATE(
@@ -1716,7 +2237,7 @@ def make_features_STAGATE(
 def make_features_SCANIT(
     X: np.array = None, 
     coords: np.array = None, 
-    pairs: np.array = None, 
+    A: csr_matrix = None, 
     adata: ad.AnnData = None,
     var_names: Union[Iterable[str], None] = None,
     spatial_graph_kwargs: Union[dict, None] = None,
@@ -1747,8 +2268,8 @@ def make_features_SCANIT(
 
     if adata is None:
         adata = ty.add_to_AnnData(
-            coords, 
-            pairs, 
+            coords,
+            A, 
             adata=None,
             counts=X,
             obs_names=None,
@@ -1846,6 +2367,8 @@ def compute_spatial_omic_features_single_network(
     stat_funcs: Union[str, List[Callable]] = 'default', 
     stat_names: Union[str, List[str]] = 'default', 
     var_sep: str = ' ',
+    fast: bool = True,
+    max_memory_mb: float = 512,
     save_intermediate_results: bool = False, 
     dir_save_interm: Union[str, Path, None] = None,
     add_sample_info: bool = True,
@@ -1887,14 +2410,19 @@ def compute_spatial_omic_features_single_network(
     order : int, 1 
         Maximum order of neighborhoud for aggregation.
     stat_funcs : Union[str, List[Callable]], 'default'
-        Statistics functions to use on aggregated data. 
-        If 'default' np.mean and np.std are use.
-        All functions are used with the `axis=0` argument.
+        Statistics used on aggregated data, as strings ('mean', 'max', 'p90',
+        'nanmedian', 'mean-max-p90'...) or callables, see :func:`make_features_NAS`.
+        If 'default' mean and std are used.
     stat_names : Union[str, List[str]], 'default' 
         Names of the statistical functions used on aggregated data.
-        If 'default' 'mean' and 'std' are used.
+        If 'default' names are derived from the statistics.
     var_sep : str, ' '
         Separation between variables names and statistical functions names.
+    fast : bool, True
+        If False, compute NAS with the per-node loop, see :func:`make_features_NAS`.
+    max_memory_mb : float, 512
+        Memory budget of the chunks of gathered neighborhoods, see
+        :func:`make_features_NAS`.
     save_intermediate_results : bool, False 
         If True, save results for each network.
     dir_save_interm : Union[str, Path, None], None
@@ -1926,7 +2454,7 @@ def compute_spatial_omic_features_single_network(
     elif len(data_info) == 2:
         str_group = f'{id_level_1}-{data_info[0]}_{id_level_2}-{data_info[1]}'
     nodes = read_fct(nodes_dir / f'nodes_{str_group}.{extension}')
-    edges = read_fct(edges_dir / f'edges_{str_group}.{extension}')
+    A = ty.load_network(edges_dir / f'edges_{str_group}.npz')
 
     if attributes_col is None:
         attributes_col = nodes.columns
@@ -1953,18 +2481,20 @@ def compute_spatial_omic_features_single_network(
         # compute Neighbors Aggregation Statistics
         feats = make_features_NAS(
             X=nodes[use_attributes].astype(float).values, 
-            pairs=edges.values, 
+            A=A, 
             order=order, 
             var_names=use_attributes, 
             stat_funcs=stat_funcs, 
             stat_names=stat_names, 
-            var_sep=var_sep)
+            var_sep=var_sep,
+            fast=fast,
+            max_memory_mb=max_memory_mb)
     elif method == 'SCAN-IT':
         if col_coords is None:
             col_coords = ['y', 'x']
         feats = make_features_SCANIT(
             X=nodes[use_attributes].astype(float).values, 
-            pairs=edges.values, 
+            A=A, 
             coords=nodes[col_coords].values, 
             var_names=use_attributes, 
             )
@@ -1992,6 +2522,8 @@ def compute_spatial_omic_features_all_networks(
     stat_funcs: Union[str, List[Callable]] = 'default', 
     stat_names: Union[str, List[str]] = 'default', 
     order: int = 1, 
+    fast: bool = True,
+    max_memory_mb: float = 512,
     id_level_1: str = 'patient',
     id_level_2: Union[str, None] = 'sample',
     extension: str = 'parquet',
@@ -2023,8 +2555,17 @@ def compute_spatial_omic_features_all_networks(
         If provided, subset of variables used for aggregation.
     make_onehot : bool, False
         If True, convert a single column into multiple columns.
+    stat_funcs : Union[str, List[Callable]], 'default'
+        Statistics used on aggregated data, see :func:`make_features_NAS`.
+    stat_names : Union[str, List[str]], 'default' 
+        Names of the statistics, see :func:`make_features_NAS`.
     order : int, 1 
         Maximum order of neighborhood for aggregation.
+    fast : bool, True
+        If False, compute NAS with the per-node loop, see :func:`make_features_NAS`.
+    max_memory_mb : float, 512
+        Memory budget of the chunks of gathered neighborhoods, see
+        :func:`make_features_NAS`.
     id_level_1 : str
         Identifier of the first level of the dataset, like
         'patient' or 'chromosome'.
@@ -2099,6 +2640,8 @@ def compute_spatial_omic_features_all_networks(
         stat_funcs=stat_funcs,
         stat_names=stat_names,
         order=order,
+        fast=fast,
+        max_memory_mb=max_memory_mb,
         id_level_1=id_level_1,
         id_level_2=id_level_2,
         save_intermediate_results=save_intermediate_results,
@@ -2710,21 +3253,22 @@ def plot_screened_parameters(obj, cell_pos_cols, cell_type_col, orders, dim_clus
                             select_file = obj['FileName'] == filename
                             select = np.logical_and(select_sample, select_file)
 
-                            # load nodes and edges
+                            # load nodes and build the CSR adjacency matrix
                             if isinstance(all_edges, str):
                                 file_path = processed_dir / all_edges / f'edges_sample-{filename}.csv'
                                 pairs = pd.read_csv(file_path, dtype=int).values
+                                A = ty.vectors_to_csr(pairs, n_nodes=int(select.sum()))
                             else:
                                 coords = obj.loc[select, cell_pos_cols].values
-                                pairs = ty.build_delaunay(coords)
-                                pairs = ty.link_solitaries(coords, pairs, method='knn', k=2)
+                                A = ty.build_delaunay(coords)
+                                A = ty.link_solitaries(coords, A, method='knn', min_neighbors=2)
                             # we drop z for the 2D representation
                             coords = obj.loc[select, ['x', 'y']].values
 
                             # Big summary plot
                             fig, ax = plt.subplots(1, 4, figsize=(int(7*4)+1, 7), tight_layout=False)
                             i = 0
-                            ty.plot_network(coords, pairs, labels=obj.loc[select, 'ClusterName'], cmap_nodes=palette, marker=plots_marker, size_nodes=size_points, ax=ax[0])
+                            ty.plot_network(coords, A, labels=obj.loc[select, 'ClusterName'], cmap_nodes=palette, marker=plots_marker, size_nodes=size_points, ax=ax[0])
                             ax[i].set_title('Spatial map of phenotypes', fontsize=14);
 
                             i += 1
@@ -4343,7 +4887,8 @@ def get_clusterer(
                 else:
                     edges = pd.read_parquet(reduced_net_path)
                     embedding_pairs = edges[['src', 'dst']].values
-                    G = ty.to_iGraph(embedding, embedding_pairs)
+                    A_knn = ty.vectors_to_csr(embedding_pairs, n_nodes=len(embedding))
+                    G = ty.to_iGraph(embedding, A_knn)
             else:
                 # need to build knn graph
                 if verbose > 1:
@@ -4351,7 +4896,8 @@ def get_clusterer(
                 # from the UMAP documentation:
                 # "By default UMAP embeds data into Euclidean space"
                 # so the clusterer should use the Euclidean metric
-                embedding_pairs = ty.build_knn(embedding, k=k_cluster, metric='euclidean')
+                embedding_A = ty.build_knn(embedding, k=k_cluster, metric='euclidean')
+                embedding_pairs = ty.csr_to_edge_pairs(embedding_A)
 
                 if gpu_clustering:
                     # send edges to GPU, with dummy weights
@@ -4368,7 +4914,7 @@ def get_clusterer(
                 else:
                     edges_np = np.hstack((embedding_pairs, np.ones((len(embedding_pairs), 1)))).astype(np.int32)
                     edges = pd.DataFrame(edges_np, columns=['src', 'dst', 'weight'])
-                    G = ty.to_iGraph(embedding, embedding_pairs)
+                    G = ty.to_iGraph(embedding, embedding_A)
                     
             if clusterer_type == "leiden":
                 if gpu_clustering:
@@ -5376,213 +5922,14 @@ def make_risk_ratio_matrix(data, y_name=None, y_values=None, rows=None, columns=
     return rr, rr_low, rr_high, rr_sig
 
 
-
-
-def neighbors(pairs, n):
+def aggregate_k_neighbors(X, A, order=1, var_names=None, stat_funcs='default', stat_names='default', var_sep=' ',
+                          fast=True, max_memory_mb=512):
     """
-    Return the list of neighbors of a node in a network defined 
-    by edges between pairs of nodes. 
-    
-    Parameters
-    ----------
-    pairs : array_like
-        Pairs of nodes' id that define the network's edges.
-    n : int
-        The node for which we look for the neighbors.
-        
-    Returns
-    -------
-    neigh : array_like
-        The indices of neighboring nodes.
+    Alias of :func:`make_features_NAS`, kept for backward compatibility. Computes
+    statistics on variables aggregated across each node's neighbors (up to
+    ``order`` hops, including the node itself) using the CSR adjacency matrix ``A``.
     """
-    
-    left_neigh = pairs[pairs[:,1] == n, 0]
-    right_neigh = pairs[pairs[:,0] == n, 1]
-    neigh = np.hstack( (left_neigh, right_neigh) ).flatten()
-    
-    return neigh
-
-def neighbors_k_order(pairs, n, order):
-    """
-    Return the list of up the kth neighbors of a node 
-    in a network defined by edges between pairs of nodes
-    
-    Parameters
-    ----------
-    pairs : array_like
-        Pairs of nodes' id that define the network's edges.
-    n : int
-        The node for which we look for the neighbors.
-    order : int
-        Max order of neighbors.
-        
-    Returns
-    -------
-    all_neigh : list
-        The list of lists of 1D array neighbor and the corresponding order
-    
-    
-    Examples
-    --------
-    >>> pairs = np.array([[0, 10],
-                        [0, 20],
-                        [0, 30],
-                        [10, 110],
-                        [10, 210],
-                        [10, 310],
-                        [20, 120],
-                        [20, 220],
-                        [20, 320],
-                        [30, 130],
-                        [30, 230],
-                        [30, 330],
-                        [10, 20],
-                        [20, 30],
-                        [30, 10],
-                        [310, 120],
-                        [320, 130],
-                        [330, 110]])
-    >>> neighbors_k_order(pairs, 0, 2)
-    [[array([0]), 0],
-     [array([10, 20, 30]), 1],
-     [array([110, 120, 130, 210, 220, 230, 310, 320, 330]), 2]]
-    """
-    
-    # all_neigh stores all the unique neighbors and their oder
-    all_neigh = [[np.array([n]), 0]]
-    unique_neigh = np.array([n])
-    
-    for k in range(order):
-        # detected neighbor nodes at the previous order
-        last_neigh = all_neigh[k][0]
-        k_neigh = []
-        for node in last_neigh:
-            # aggregate arrays of neighbors for each previous order neighbor
-            neigh = np.unique(neighbors(pairs, node))
-            k_neigh.append(neigh)
-        # aggregate all unique kth order neighbors
-        if len(k_neigh) > 0:
-            k_unique_neigh = np.unique(np.concatenate(k_neigh, axis=0))
-            # select the kth order neighbors that have never been detected in previous orders
-            keep_neigh = np.in1d(k_unique_neigh, unique_neigh, invert=True)
-            k_unique_neigh = k_unique_neigh[keep_neigh]
-            # register the kth order unique neighbors along with their order
-            all_neigh.append([k_unique_neigh, k+1])
-            # update array of unique detected neighbors
-            unique_neigh = np.concatenate([unique_neigh, k_unique_neigh], axis=0)
-        else:
-            break
-        
-    return all_neigh
-
-def flatten_neighbors(all_neigh):
-    """
-    Convert the list of neighbors 1D arrays with their order into
-    a single 1D array of neighbors.
-
-    Parameters
-    ----------
-    all_neigh : list
-        The list of lists of 1D array neighbor and the corresponding order.
-
-    Returns
-    -------
-    flat_neigh : array_like
-        The indices of neighboring nodes.
-        
-    Examples
-    --------
-    >>> all_neigh = [[np.array([0]), 0],
-                     [np.array([10, 20, 30]), 1],
-                     [np.array([110, 120, 130, 210, 220, 230, 310, 320, 330]), 2]]
-    >>> flatten_neighbors(all_neigh)
-    array([  0,  10,  20,  30, 110, 120, 130, 210, 220, 230, 310, 320, 330])
-        
-    Notes
-    -----
-    For future features it should return a 2D array of
-    nodes and their respective order.
-    """
-    
-    list_neigh = []
-    for neigh, order in all_neigh:
-        list_neigh.append(neigh)
-    flat_neigh = np.concatenate(list_neigh, axis=0)
-
-    return flat_neigh
-
-def aggregate_k_neighbors(X, pairs, order=1, var_names=None, stat_funcs='default', stat_names='default', var_sep=' '):
-    """
-    Compute the statistics on aggregated variables across
-    the k order neighbors of each node in a network.
-
-    Parameters
-    ----------
-    X : array_like
-        The data on which to compute statistics (mean, std, ...).
-    pairs : array_like
-        Pairs of nodes' id that define the network's edges.
-    order : int
-        Max order of neighbors.
-    var_names : list
-        Names of variables of X.
-    stat_funcs : str or list of functions
-        Statistics functions to use on aggregated data. If 'default' np.mean and np.std are use.
-        All functions are used with the `axis=0` argument.
-    stat_names : str or list of str
-        Names of the statistical functions used on aggregated data.
-        If 'default' 'mean' and 'std' are used.
-    var_sep : str
-        Separation between variables names and statistical functions names
-        Default is ' '.
-
-    Returns
-    -------
-    aggreg : dataframe
-        Neighbors Aggregation Statistics of X.
-        
-    Examples
-    --------
-    >>> x = np.arange(5)
-    >>> X = x[np.newaxis,:] + x[:,np.newaxis] * 10
-    >>> pairs = np.array([[0, 1],
-                          [2, 3],
-                          [3, 4]])
-    >>> aggreg = aggregate_k_neighbors(X, pairs, stat_funcs=[np.mean, np.max], stat_names=['mean', 'max'], var_sep=' - ')
-    >>> aggreg.values
-    array([[ 5.,  6.,  7.,  8.,  9., 10., 11., 12., 13., 14.],
-           [ 5.,  6.,  7.,  8.,  9., 10., 11., 12., 13., 14.],
-           [25., 26., 27., 28., 29., 30., 31., 32., 33., 34.],
-           [30., 31., 32., 33., 34., 40., 41., 42., 43., 44.],
-           [35., 36., 37., 38., 39., 40., 41., 42., 43., 44.]])
-    """
-    
-    nb_obs = X.shape[0]
-    nb_var = X.shape[1]
-    if stat_funcs == 'default':
-        stat_funcs = [np.mean, np.std]
-        if stat_names == 'default':
-            stat_names = ['mean', 'std']
-    nb_funcs = len(stat_funcs)
-    aggreg = np.zeros((nb_obs, nb_var*nb_funcs))
-
-    # check if other info as source and target are in pairs and clean array
-    if pairs.shape[1] > 2:
-        print("Trimmimg additonnal columns in `pairs`")
-        pairs = pairs[:, :2].astype(int)
-    
-    for i in range(nb_obs):
-        all_neigh = neighbors_k_order(pairs, n=i, order=order)
-        neigh = flatten_neighbors(all_neigh)
-        for j, (stat_func, stat_name) in enumerate(zip(stat_funcs, stat_names)):
-            aggreg[i, j*nb_var : (j+1)*nb_var] = stat_func(X[neigh,:], axis=0)
-        
-    if var_names is None:
-        var_names = [str(i) for i in range(nb_var)]
-    columns = []
-    for stat_name in stat_names:
-        stat_str = var_sep + stat_name
-        columns = columns + [var + stat_str for var in var_names]
-    aggreg = pd.DataFrame(data=aggreg, columns=columns)
-    
-    return aggreg
+    return make_features_NAS(
+        X, A, order=order, var_names=var_names,
+        stat_funcs=stat_funcs, stat_names=stat_names, var_sep=var_sep,
+        fast=fast, max_memory_mb=max_memory_mb)

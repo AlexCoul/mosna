@@ -1,0 +1,92 @@
+[build-system]
+requires = ["setuptools>=64"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "mosna"
+version = "0.1.0"
+description = "Multi-omics spatial network analysis library"
+readme = "README.md"
+license = { text = "GPL-3.0-or-later" }
+authors = [{ name = "Alexis Coullomb" }]
+requires-python = ">=3.10,<3.13"
+keywords = ["spatial networks", "cells", "transcriptomics", "proteomics"]
+classifiers = [
+    "Development Status :: 3 - Alpha",
+    "License :: OSI Approved :: GNU General Public License v3 (GPLv3)",
+    "Programming Language :: Python :: 3",
+    "Operating System :: OS Independent",
+]
+# Core = everything imported at the top level of mosna/mosna.py (CPU path).
+dependencies = [
+    "numpy",
+    "pandas",
+    "scipy==1.13.*",
+    "matplotlib",
+    "seaborn",
+    "statsmodels",
+    "scikit-learn",
+    "scikit-survival",
+    "lifelines",
+    "xgboost",
+    "anndata",
+    "pyarrow",
+    "tqdm",
+    "joblib",
+    "colorcet",
+    "composition_stats",
+    "networkx",
+    "igraph",
+    "leidenalg",
+    "hdbscan",
+    "umap-learn",
+    "dask[distributed]",
+    "scanorama",
+    "torchgmm",
+    "tysserand",  # needs the CSR version, see [tool.uv.sources]
+]
+
+[project.optional-dependencies]
+# Jupyter notebooks in examples/
+notebooks = ["ipykernel", "ipywidgets", "scanpy", "openpyxl", "odfpy"]
+# Interactive network visualization
+viz = ["napari[pyqt5]"]
+# Extra analyses used in some example scripts
+extras = ["fastcluster", "gudhi", "torch_geometric"]
+# SCAN-IT niches (make_features_SCANIT)
+scanit = ["scanit", "gudhi", "torch_geometric"]
+# RAPIDS GPU acceleration (Linux + CUDA 12 only); enables `gpu_clustering`
+gpu = [
+    "cupy-cuda12x; sys_platform == 'linux'",
+    "cudf-cu12; sys_platform == 'linux'",
+    "cuml-cu12; sys_platform == 'linux'",
+    "cugraph-cu12; sys_platform == 'linux'",
+]
+all = ["mosna[notebooks,viz,extras]"]
+
+[dependency-groups]
+dev = ["pytest"]
+
+[project.urls]
+Homepage = "https://github.com/AlexCoul/mosna"
+Paper = "https://www.mcponline.org/article/S1535-9476(26)00032-0/fulltext"
+
+[tool.setuptools.packages.find]
+include = ["mosna*"]
+
+[tool.uv.sources]
+tysserand = { git = "https://github.com/VeraPancaldiLab/tysserand", branch = "develop" }
+scanit = { git = "https://github.com/zcang/SCAN-IT" }
+cudf-cu12 = { index = "nvidia" }
+cuml-cu12 = { index = "nvidia" }
+cugraph-cu12 = { index = "nvidia" }
+
+[[tool.uv.index]]
+name = "nvidia"
+url = "https://pypi.nvidia.com"
+explicit = true
+
+[tool.uv]
+# Old torch / pytorch-lightning (pulled by torchgmm) import `pkg_resources`,
+# removed from recent setuptools: force versions that don't.
+constraint-dependencies = ["torch>=2.4", "pytorch-lightning>=2.5"]
