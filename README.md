@@ -19,6 +19,32 @@ The pipeline stages:
 
 ## 🔧 Installation
 
+### Using uv (recommended)
+
+Install [uv](https://docs.astral.sh/uv/), then from the repository root:
+
+```bash
+uv sync                      # core library (CPU), Python 3.10 (pinned in .python-version)
+uv sync --extra notebooks    # + Jupyter kernel, scanpy, Excel/ODS readers for examples/
+uv sync --all-extras         # everything, including GPU (Linux + CUDA 12)
+uv run python -c "from mosna import mosna"
+```
+
+Optional dependency groups (combine with several `--extra`):
+
+| Extra       | Content                                                               |
+| ----------- | --------------------------------------------------------------------- |
+| `notebooks` | `ipykernel`, `ipywidgets`, `scanpy`, `openpyxl`, `odfpy`              |
+| `viz`       | `napari` (with PyQt5)                                                 |
+| `extras`    | `fastcluster`, `gudhi`, `torch_geometric`                             |
+| `scanit`    | SCAN-IT (from GitHub) + its undeclared deps `gudhi`, `torch_geometric` |
+| `gpu`       | RAPIDS `cupy`, `cudf`, `cuml`, `cugraph` (CUDA 12, from pypi.nvidia.com) |
+| `all`       | `notebooks` + `viz` + `extras`                                        |
+
+`tysserand` is installed from the `develop` branch on GitHub (the CSR version, not yet on PyPI).
+To develop both libraries side by side, install your local copy on top: `uv pip install -e ../tysserand`.
+Register the environment as a Jupyter kernel with `uv run python -m ipykernel install --user --name mosna`.
+
 ### Using Conda (GPU-enabled)
 
 ```bash
