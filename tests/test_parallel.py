@@ -82,6 +82,9 @@ def make_nodes(n, seed, n_var=4):
     types = rng.choice(['a', 'b', 'c'], size=n)
     for t in ['a', 'b', 'c']:
         nodes[t] = (types == t).astype(int)
+    # the same attributes as single categorical columns
+    nodes['cell type'] = np.char.add('t', types)
+    nodes['cell code'] = np.searchsorted(['a', 'b', 'c'], types)
     return nodes
 
 
@@ -112,12 +115,59 @@ def test_spatial_omic_features_parallel_equals_sequential(networks_dir, stat_fun
 
 
 def test_groups_assort_mixmat_parallel_equals_sequential(networks_dir):
-    kwargs = dict(net_dir=networks_dir, attributes_col=['a', 'b', 'c'], use_attributes=['a', 'b', 'c'],
-                  n_shuffle=5, verbose=0)
+    kwargs = dict(net_dir=networks_dir, attributes_col=['a', 'b', 'c'], n_shuffle=5, verbose=0)
     seq = mm.groups_assort_mixmat(parallel_groups=False, **kwargs)
     par = mm.groups_assort_mixmat(parallel_groups=2, memory_limit=None, **kwargs)
     pd.testing.assert_frame_equal(seq.sort_values('id').reset_index(drop=True),
                                   par.sort_values('id').reset_index(drop=True))
+
+
+def add_dummy_columns(net_dir, column):
+    """Store one-hot columns of a categorical column in the nodes files."""
+    for path in net_dir.glob('nodes_*.parquet'):
+        nodes = pd.read_parquet(path)
+        nodes.join(pd.get_dummies(nodes[column], dtype=int)).to_parquet(path)
+
+
+@pytest.mark.parametrize("attributes_col, make_onehot, names", [
+    (['a', 'b', 'c'], False, ['a', 'b', 'c']),   # already one-hot encoded columns
+    ('cell type', True, ['ta', 'tb', 'tc']),     # categorical column of strings
+    (['cell code'], True, ['0', '1', '2']),      # categorical column of integers
+    ('cell type', False, ['ta', 'tb', 'tc']),    # categorical column, dummies stored
+])
+def test_groups_assort_mixmat_attributes(networks_dir, attributes_col, make_onehot, names):
+    # attributes found from `attributes_col` give the same statistics as
+    # explicitly given one-hot columns
+    kwargs = dict(net_dir=networks_dir, n_shuffle=5, parallel_groups=False, verbose=0)
+    ref = mm.groups_assort_mixmat(attributes_col=['a', 'b', 'c'], use_attributes=['a', 'b', 'c'], **kwargs)
+    if attributes_col == 'cell type' and not make_onehot:
+        add_dummy_columns(networks_dir, 'cell type')
+    res = mm.groups_assort_mixmat(attributes_col=attributes_col, make_onehot=make_onehot, **kwargs)
+    assert [c for c in res.columns if c.startswith('% ')] == ['% ' + x for x in names]
+    np.testing.assert_allclose(res.drop(columns='id').to_numpy(float),
+                               ref.drop(columns='id').to_numpy(float), equal_nan=True)
+
+
+@pytest.mark.parametrize("attributes_col, names", [
+    ('cell type', ['ta', 'tb', 'tc']),     # categorical column of strings
+    (['cell code'], ['0', '1', '2']),      # categorical column of integers
+])
+@pytest.mark.parametrize("extra_category", [False, True])
+def test_spatial_omic_features_onehot(networks_dir, attributes_col, names, extra_category):
+    # NAS of a categorical column encoded with `make_onehot` equal NAS of the
+    # equivalent one-hot columns
+    kwargs = dict(method='NAS', net_dir=networks_dir, parallel_groups=False, verbose=0)
+    ref = mm.compute_spatial_omic_features_all_networks(
+        attributes_col=['a', 'b', 'c'], use_attributes=['a', 'b', 'c'], **kwargs)
+    # a requested category absent from the data gives a column of zeros
+    use_attributes = names + ['absent'] if extra_category else None
+    res = mm.compute_spatial_omic_features_all_networks(
+        attributes_col=attributes_col, make_onehot=True, use_attributes=use_attributes, **kwargs)
+    for old, new in zip(['a', 'b', 'c'], names):
+        for stat in ['mean', 'std']:
+            np.testing.assert_allclose(res[f'{new} {stat}'], ref[f'{old} {stat}'])
+    if extra_category:
+        assert (res[['absent mean', 'absent std']] == 0).all().all()
 
 
 def test_randomized_mixmat_parallel_equals_sequential():

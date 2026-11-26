@@ -1359,11 +1359,22 @@ def make_group_network_stats(
     nodes = read_fct(net_dir / f'nodes_{str_group}.{extension}')
     A = ty.load_network(net_dir / f'edges_{str_group}.npz')
 
+    if isinstance(attributes_col, str):
+        attributes_col = [attributes_col]
     # make dummy variables for attributes (ex: phenotype) if needed
     if make_onehot:
-        nodes = nodes.join(pd.get_dummies(nodes[attributes_col], prefix='', prefix_sep=''))
+        assert len(attributes_col) == 1, "`attributes_col` has to be of length 1 to make dummy variables"
+        # categories as strings: integer categories are encoded too, with
+        # string column names matching `use_attributes`
+        nodes = nodes.join(pd.get_dummies(nodes[attributes_col[0]].astype(str), dtype=int))
     if use_attributes is None:
-        use_attributes = np.unique(nodes[attributes_col])
+        if len(attributes_col) == 1:
+            # single categorical column: one attribute per category, whose
+            # one-hot column is made by `make_onehot` or already in `nodes`
+            use_attributes = [str(x) for x in np.unique(nodes[attributes_col[0]])]
+        else:
+            # several columns: attributes are already one-hot encoded
+            use_attributes = list(attributes_col)
     # compute network statistics
     group_data = sample_assort_mixmat(
         nodes, A,
@@ -2520,18 +2531,23 @@ def compute_spatial_omic_features_single_network(
         attributes_col = nodes.columns
 
     # make dummy variables for attributes (ex: phenotype) if needed
+    if isinstance(attributes_col, str):
+        attributes_col = [attributes_col]
     if make_onehot:
         assert len(attributes_col) == 1, "`attributes_col` has to be of length 1 to make dummy variables"
-        nodes = nodes.join(pd.get_dummies(nodes[attributes_col], prefix='', prefix_sep=''))
+        # categories as strings: integer categories are encoded too, with
+        # string column names matching `use_attributes`
+        nodes = nodes.join(pd.get_dummies(nodes[attributes_col[0]].astype(str), dtype=int))
     if use_attributes is None:
         if len(attributes_col) == 1:
-            use_attributes = np.unique(nodes[attributes_col])
+            use_attributes = [str(x) for x in np.unique(nodes[attributes_col[0]])]
         else:
             use_attributes = attributes_col
     else:
         # handle missing columns
         if len(attributes_col) == 1:
-           missing_cols = set(use_attributes).difference(np.unique(nodes[attributes_col]))
+           missing_cols = set(use_attributes).difference(
+               str(x) for x in np.unique(nodes[attributes_col[0]]))
         else:
            missing_cols = set(use_attributes).difference(np.unique(attributes_col))
         for col in missing_cols:
