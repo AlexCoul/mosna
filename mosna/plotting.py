@@ -537,7 +537,7 @@ def plot_heatmap(
     # display(data.sample(3))
     if obs_labels is not None:
         data.index = data[obs_labels]
-        data.drop(columns=[obs_labels], inplace=True)
+        data = data.drop(columns=[obs_labels])
     if use_col is None:
         skip_cols = list(skip_cols or []) + [obs_labels, group_var]
         use_col = [x for x in data.columns if x not in skip_cols]
@@ -572,7 +572,7 @@ def plot_heatmap(
         lut = dict(zip(groups, palette))
         # Make the vector of colors
         colors = data[group_var].map(lut)
-        data.drop(columns=[group_var], inplace=True)
+        data = data.drop(columns=[group_var])
     else:
         colors = None
     if cmap is None:

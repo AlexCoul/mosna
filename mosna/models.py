@@ -6,6 +6,7 @@ stepwise regressions, XGBoost and risk ratios.
 
 from __future__ import annotations
 
+import inspect
 import logging
 import warnings
 from copy import deepcopy
@@ -181,7 +182,7 @@ def make_clean_dummies(
         if nb_nan > 0:
             columns = [x for x in df_dum.columns if x.startswith(col + '_')]
             df_dum.loc[df_dum[col_nan] == 1, columns] = np.nan
-        df_dum.drop(columns=[col_nan], inplace=True)
+        df_dum = df_dum.drop(columns=[col_nan])
 
     # Drop first class of binary variables for regression
     if drop_first_binnary:
@@ -190,7 +191,7 @@ def make_clean_dummies(
             if len(columns) == 2:
                 if verbose > 0:
                     logger.info("dropping first class: %s", columns[0])
-                df_dum.drop(columns=columns[0], inplace=True)
+                df_dum = df_dum.drop(columns=columns[0])
     return df_dum
 
 
@@ -199,6 +200,10 @@ def binarize_data(data: ArrayLike, zero: Any, one: Any) -> ArrayLike:
     Tranform specific values of an array, dataframe or index into 0s and 1s.
     """
     binarized = deepcopy(data)
+    dtype = data.dtype if hasattr(data, 'dtype') else np.asarray(data).dtype
+    if not pd.api.types.is_numeric_dtype(dtype):
+        # string dtypes (inferred by pandas >= 3) don't accept integers
+        binarized = binarized.astype(object)
     binarized[data == zero] = 0
     binarized[data == one] = 1
     if set(np.unique(np.asarray(binarized)).tolist()) <= {0, 1}:
@@ -863,11 +868,34 @@ def _split_scale(X, y, split_train_test, test_size, random_state):
     return X_train, X_test, y_train, y_test, test_index
 
 
+def _first_value(x) -> float:
+    """First value of a fitted attribute of `LogisticRegressionCV`.
+
+    `C_` and `l1_ratio_` are arrays of shape (1,) for binary problems, and
+    floats with the new attributes of scikit-learn >= 1.10.
+    """
+    return float(np.ravel(x)[0])
+
+
+def _sklearn_version() -> tuple[int, int]:
+    from importlib.metadata import version
+
+    major, minor = version('scikit-learn').split('.')[:2]
+    return int(major), int(minor)
+
+
 def _make_logreg_cv(cv, l1_ratios, random_state, Cs=20):
+    # scikit-learn >= 1.8 deprecates `penalty` (removed in 1.10): elastic-net
+    # is then selected by `l1_ratios` alone
+    version_kwargs = {} if _sklearn_version() >= (1, 8) else {'penalty': 'elasticnet'}
+    # opt in the simplified fitted attributes (default from scikit-learn 1.10),
+    # `_first_value` reads `C_` and `l1_ratio_` in both forms
+    if 'use_legacy_attributes' in inspect.signature(linear_model.LogisticRegressionCV).parameters:
+        version_kwargs['use_legacy_attributes'] = False
     return linear_model.LogisticRegressionCV(
         cv=cv,
         Cs=Cs,
-        penalty='elasticnet',
+        **version_kwargs,
         scoring='roc_auc',
         solver='saga',
         l1_ratios=l1_ratios,
@@ -909,7 +937,7 @@ def _fit_logreg_groups(X, y, groups, l1_ratios, cv_train, random_state):
         y_pred_proba = pd.Series(0.0, index=y.index)
         if training_succeeded:
             for train_idx, test_idx in cv.split(X, y, groups):
-                clf_fold = _make_logreg_cv(cv, l1_ratios, None, Cs=[clf.C_[0]])
+                clf_fold = _make_logreg_cv(cv, l1_ratios, None, Cs=[_first_value(clf.C_)])
                 clf_fold.fit(X.iloc[train_idx], y.iloc[train_idx], groups=groups[train_idx])
                 y_pred_proba.iloc[test_idx] = clf_fold.predict_proba(X.iloc[test_idx])[:, 1]
     finally:
@@ -950,8 +978,8 @@ def _evaluate_logreg(clf, var_idx, y_test, y_pred_proba, test_index):
         'score': score,
         'coef': coef,
         'preds': preds,
-        'l1_ratio': np.round(clf.l1_ratio_[0], decimals=4),
-        'C': np.round(clf.C_[0], decimals=4),
+        'l1_ratio': np.round(_first_value(clf.l1_ratio_), decimals=4),
+        'C': np.round(_first_value(clf.C_), decimals=4),
         'best_roc_threshold': best_roc_threshold,
     }
 

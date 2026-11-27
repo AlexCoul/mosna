@@ -22,7 +22,7 @@ from sklearn.pipeline import make_pipeline
 from sklearn.preprocessing import StandardScaler
 from tqdm import tqdm
 
-from .models import logistic_regression
+from .models import _first_value, logistic_regression
 from .niches import get_clusterer, make_niches_composition
 from .plotting import plot_heatmap
 from .survival import surv_col_to_numpy
@@ -393,7 +393,7 @@ def _niches_composition_table(
     df_surv.columns = df_surv.columns.astype(str)
     df_surv.index.name = var_label
     if drop_nan:
-        df_surv.dropna(axis=0, inplace=True)
+        df_surv = df_surv.dropna(axis=0)
     return df_surv, exo_vars
 
 
@@ -449,8 +449,8 @@ def _screen_binary_model(
             scores['ROC AUC'],
         )
     return {
-        'l1_ratio': best_model['model'].l1_ratio_[0],
-        'alpha': best_model['model'].C_[0],
+        'l1_ratio': _first_value(best_model['model'].l1_ratio_),
+        'alpha': _first_value(best_model['model'].C_),
         'score_roc_auc': scores['ROC AUC'],
         'score_ap': scores['AP'],
         'score_mcc': scores['MCC'],

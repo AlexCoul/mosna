@@ -2,6 +2,17 @@
 
 mosna follows [semantic versioning](https://semver.org) from v1.0.0: breaking changes of the public API only happen in major releases.
 
+## v1.0.1 — 2026-11-27
+
+### Fixed
+  - compatibility with numpy >= 2.4 (`np.in1d` removed, `float()` of a 1×1 matrix in `attribute_ac`, `fix_imports` argument of `np.save` in `get_reducer`): assortativity, NAS with `order` > 1 and saved reduced coordinates failed with the numpy installed by default on Python >= 3.11
+  - `binarize_data` (hence `logistic_regression` with `y_values`) with pandas >= 3 string columns
+  - compatibility with scikit-learn >= 1.8: `penalty` is no longer passed to `LogisticRegressionCV` (deprecated, removed in 1.10; results unchanged), and its new fitted attributes (`C_` and `l1_ratio_` as floats, the default from 1.10) are supported
+  - `inplace=` of pandas methods, deprecated in pandas 3, is no longer used
+
+### Development
+  - lockfile upgraded to the newest dependencies (numpy 2.4, pandas 3, scikit-learn 1.9, scipy 1.18 on Python >= 3.11); a weekly CI job tests the newest releases
+
 ## v1.0.0 — 2026-11-27
 
 First stable release, accompanying the [Molecular and Cellular Proteomics article](https://www.mcponline.org/article/S1535-9476(26)00032-0/fulltext).

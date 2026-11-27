@@ -6,7 +6,7 @@ type: software
 authors:
   - family-names: Coullomb
     given-names: Alexis
-version: 1.0.0
+version: 1.0.1
 date-released: "2026-11-27"
 license: GPL-3.0-or-later
 repository-code: "https://github.com/AlexCoul/mosna"

@@ -97,7 +97,7 @@ def neighbors_k_order(A: csr_matrix, n: int, order: int) -> list[np.ndarray]:
         if len(k_neigh) > 0:
             k_unique_neigh = np.unique(np.concatenate(k_neigh, axis=0))
             # keep only neighbors not detected at a previous order
-            keep_neigh = np.in1d(k_unique_neigh, unique_neigh, invert=True)
+            keep_neigh = np.isin(k_unique_neigh, unique_neigh, invert=True)
             k_unique_neigh = k_unique_neigh[keep_neigh]
             all_neigh.append([k_unique_neigh, k + 1])
             unique_neigh = np.concatenate([unique_neigh, k_unique_neigh], axis=0)

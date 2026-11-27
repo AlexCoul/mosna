@@ -163,9 +163,9 @@ def attribute_ac(M: np.ndarray) -> float:
 
     if M.sum() != 1.0:
         M = M / float(M.sum())
-    M = np.asmatrix(M)
-    s = (M * M).sum()
-    t = M.trace()
+    M = np.asarray(M, dtype=float)
+    s = (M @ M).sum()
+    t = np.trace(M)
     r = (t - s) / (1 - s)
     return float(r)
 
@@ -389,8 +389,8 @@ def select_pairs_from_coords(
            [7, 8]])
     """
 
-    select_source = np.in1d(pairs[:, 0], coords_ids)
-    select_target = np.in1d(pairs[:, 1], coords_ids)
+    select_source = np.isin(pairs[:, 0], coords_ids)
+    select_target = np.isin(pairs[:, 1], coords_ids)
     if how == 'inner':
         select = np.logical_and(select_source, select_target)
     elif how == 'outer':

@@ -66,7 +66,7 @@ def test_logistic_regression_null_model_keeps_model(data):
     np.testing.assert_allclose(
         model['model'].coef_.ravel(), model['coef'].loc[['v0', 'v1', 'v2', 'v3'], 'coef'].values
     )
-    assert model['C'] == np.round(model['model'].C_[0], 4)
+    assert model['C'] == np.round(np.ravel(model['model'].C_)[0], 4)
 
 
 def test_logistic_regression_y_values_selects_rows(data):

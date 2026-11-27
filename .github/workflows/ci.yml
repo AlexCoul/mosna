@@ -58,6 +58,22 @@ jobs:
       - name: Tests
         run: uv run --no-sync pytest -q tests
 
+  tests-latest:
+    # users installing with pip get the newest releases of the dependencies,
+    # not the lockfile: test them weekly (mosna 1.0.0 broke with numpy 2.4
+    # and pandas 3 while the locked tests passed)
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+        with:
+          python-version: "3.12"
+      - name: Install the newest dependencies
+        run: uv lock --upgrade && uv sync --group dev $SKIP_TORCH
+      - name: Tests
+        run: uv run --no-sync pytest -q tests
+
   docs:
     runs-on: ubuntu-latest
     steps:

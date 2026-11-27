@@ -406,7 +406,7 @@ def get_reducer(
         if save_reduced_coords:
             # save reduced coordinates
             data_dir.mkdir(parents=True, exist_ok=True)
-            np.save(path_coords, embedding, allow_pickle=False, fix_imports=False)
+            np.save(path_coords, embedding, allow_pickle=False)
         if save_reducer:
             # save the reducer object
             joblib.dump(reducer, path_reducer)
