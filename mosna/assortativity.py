@@ -5,7 +5,6 @@ and z-scores, per sample, per batch or per group of nodes.
 
 import numpy as np
 import pandas as pd
-import os
 from pathlib import Path
 from functools import partial
 import warnings
@@ -486,7 +485,7 @@ def _batch_group_assort_mixmat(nodes, A, group, attributes, n_shuffle, parallel,
                                       parallel=parallel, memory_limit=memory_limit,
                                       random_state=random_state, verbose=0)
     if save_intermediate_results:
-        group_data.to_csv(os.path.join(dir_save_interm, f'network_statistics_group_{group}.csv'),
+        group_data.to_csv(Path(dir_save_interm).expanduser() / f'network_statistics_group_{group}.csv',
                           encoding='utf-8', index=False)
     return group_data
 

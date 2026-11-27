@@ -100,8 +100,21 @@ def test_screen_nas_parameters_binary(tmp_path, monkeypatch):
                   iter_metric=['euclidean'], iter_clusterer_type=['spectral'], iter_normalize=['total', 'obs'],
                   clust_size_params={'spectral': {'clust_size_param_name': 'n_clusters',
                                                   'iter_clust_size_param': [3]}})
-    res = mm.screen_nas_parameters(status, var_aggreg, info, recompute=True, **kwargs)
+    res = mm.screen_nas_parameters(status, var_aggreg, info, recompute=True, plot_heatmap=True,
+                                   min_score_plot=0, **kwargs)
     assert len(res) == 2 and (res['n_clusters'] == 3).all()
+    # heatmaps of the niches composition, raw and z-scored, for each normalization
+    assert len(list(tmp_path.rglob('biclustering_*.jpg'))) == 4
     assert (res['score_roc_auc'] > 0.8).all()
     # results are then loaded
     pd.testing.assert_frame_equal(res, mm.screen_nas_parameters(status, var_aggreg, info, **kwargs))
+
+
+def test_inputs_are_not_modified(data):
+    col_exclude = ['v3']
+    mm.extract_X_y(data, 'resp', col_exclude=col_exclude)
+    assert col_exclude == ['v3']
+    X = data.drop(columns='resp').assign(constant=1)
+    columns = list(X.columns)
+    mm.stepwise_regression(X, data['resp'])
+    assert list(X.columns) == columns

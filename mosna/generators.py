@@ -114,7 +114,7 @@ def make_high_disassort_net():
     return nodes, A
 
 
-def make_random_graph_2libs(nb_nodes=100, p_connect=0.1, attributes=['a', 'b', 'c'], multi_mod=False,
+def make_random_graph_2libs(nb_nodes=100, p_connect=0.1, attributes=None, multi_mod=False,
                             random_state=None):
     """
     Make a random Erdos-Renyi network, both as a CSR adjacency matrix and a NetworkX graph.
@@ -123,6 +123,8 @@ def make_random_graph_2libs(nb_nodes=100, p_connect=0.1, attributes=['a', 'b', '
     and the nodes' attributes, see :func:`numpy.random.default_rng`.
     """
     import networkx as nx
+    if attributes is None:
+        attributes = ['a', 'b', 'c']
     rng = np.random.default_rng(random_state)
     # initialize the network
     G = nx.fast_gnp_random_graph(nb_nodes, p_connect, seed=int(rng.integers(2**32)), directed=False)

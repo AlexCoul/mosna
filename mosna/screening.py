@@ -42,7 +42,7 @@ def screen_nas_parameters(
     var_label: str = None,
     duration_col: str = None,
     event_col: str = None,
-    covariates: Iterable = [],
+    covariates: Iterable = None,
     strata: str = None,
     drop_nan: bool = True,
     split_train_test: bool = True,
@@ -354,25 +354,26 @@ def _screen_binary_model(df_surv, exo_vars, str_params, figures_dir, group_col, 
 
 
 def _save_screening_heatmaps(data, var_label, group_col, figures_dir, str_params, score_roc_auc):
-    """Save heatmaps of the niches composition, raw and z-scored by column."""
-    try:
-        for z_score, suffix in [(False, ''), (1, '_col_zscored')]:
-            g, d = plot_heatmap(
+    """Save heatmaps of the niches composition, raw and z-scored by column.
+    A failing heatmap (like the clustering of constant columns) doesn't
+    stop the screening."""
+    for z_score, suffix in [(False, ''), (1, '_col_zscored')]:
+        figname = f"biclustering_{str_params}_roc_auc-{score_roc_auc:.3f}{suffix}.jpg"
+        try:
+            g = plot_heatmap(
                 data,
                 obs_labels=var_label,
                 group_var=group_col,
                 groups=[0, 1],
-                group_names=group_cat_mapper,
                 figsize=(10, 10),
                 z_score=z_score,
                 cmap=sns.color_palette("Reds", as_cmap=True),
-                return_data=True,
                 )
-            figname = f"biclustering_{str_params}_roc_auc-{score_roc_auc:.3f}{suffix}.jpg"
-            g.savefig(figures_dir / figname, dpi=150)
-            plt.close(g.figure)
-    except:
-        pass
+        except (ValueError, FloatingPointError) as e:
+            logger.warning(f'heatmap {figname} failed: {e}')
+            continue
+        g.savefig(figures_dir / figname, dpi=150)
+        plt.close(g.figure)
 
 
 def _screen_survival_model(df_surv, exo_vars, str_params, figures_dir, duration_col, event_col,

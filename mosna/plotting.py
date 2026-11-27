@@ -419,7 +419,7 @@ def plot_heatmap(
     groups=None, 
     group_names=None,
     use_col=None, 
-    skip_cols=[], 
+    skip_cols=None, 
     z_score=1, 
     drop_unique=True, 
     cmap=None, 
@@ -461,7 +461,7 @@ def plot_heatmap(
         data.index = data[obs_labels]
         data.drop(columns=[obs_labels], inplace=True)
     if use_col is None:
-        skip_cols = skip_cols + [obs_labels, group_var]
+        skip_cols = list(skip_cols or []) + [obs_labels, group_var]
         use_col = [x for x in data.columns if x not in skip_cols]
     else:
         data = data[use_col]

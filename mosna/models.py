@@ -247,8 +247,7 @@ def extract_X_y(data, y_name, y_values=None, col_names=None, col_exclude=None, b
         X = deepcopy(data)
     if y_values is None:
         y_values = X[y_name].unique()
-    if col_exclude is None:
-        col_exclude = []
+    col_exclude = [] if col_exclude is None else list(col_exclude)
     col_exclude.append(y_name)
     if col_names is None:
         col_names = [x for x in data.columns if x not in col_exclude]
@@ -512,8 +511,8 @@ def stepwise_regression(X, y=None,
                         support=1,
                         verbose=False,
                         ignore_warnings=True,
-                        kwargs_model={},
-                        kwargs_fit={}):
+                        kwargs_model=None,
+                        kwargs_fit=None):
     """
     Parameters
     ----------
@@ -522,6 +521,8 @@ def stepwise_regression(X, y=None,
         different values (avoid only 1s, etc...)
     """
 
+    kwargs_model = {} if kwargs_model is None else kwargs_model
+    kwargs_fit = {} if kwargs_fit is None else kwargs_fit
     if y is None:
         X, y = extract_X_y(X, y_name, y_values)
     if col_names is not None:
@@ -541,7 +542,7 @@ def stepwise_regression(X, y=None,
                 if minority_total < support:
                     drop_cols.append(col)
         if len(drop_cols) > 0:
-            X.drop(columns=drop_cols, inplace=True)
+            X = X.drop(columns=drop_cols)
             if verbose:
                 logger.info("Dropping variables with not enough support:\n%s", drop_cols)
         
@@ -1032,7 +1033,7 @@ def make_expo(control, test, filter_obs=None):
 
 
 def make_risk_ratio_matrix(data, y_name=None, y_values=None, rows=None, columns=None, 
-                           alpha_risk=0.5, col_filters={}):
+                           alpha_risk=0.5, col_filters=None):
     """
     Make the matrices of risk ratio and lower and upper bounds
     of confidence intervals.
@@ -1041,6 +1042,8 @@ def make_risk_ratio_matrix(data, y_name=None, y_values=None, rows=None, columns=
     the keys are the conditionnal columns, values are dictionaries which keys are either
     'all' to apply selector to all target columns of several taret columns names.
     """
+    if col_filters is None:
+        col_filters = {}
     if y_name is not None:
         X, y = extract_X_y(data, y_name, y_values, binarize=False)
         X[y_name] = y

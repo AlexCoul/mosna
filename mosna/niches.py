@@ -7,7 +7,6 @@ composition.
 import logging
 import numpy as np
 import pandas as pd
-import os
 from pathlib import Path
 import joblib
 from tqdm import tqdm
@@ -361,15 +360,13 @@ def get_reducer(
 
     reducer_name = make_reducer_name(reducer_type, n_components, n_neighbors, metric, min_dist)
     data_dir = Path(data_dir) / reducer_name
-    file_path = data_dir / "embedding"
-    if os.path.exists(str(file_path) + '.npy') and not force_recompute:
-        if verbose > 0: 
+    path_coords = data_dir / "embedding.npy"
+    path_reducer = data_dir / "reducer.pkl"
+    if path_coords.exists() and not force_recompute:
+        if verbose > 0:
             logger.info("Loading reducer object and reduced coordinates")
-        embedding = np.load(str(file_path) + '.npy')
-        if os.path.exists(str(data_dir / "reducer") + '.pkl'):
-            reducer = joblib.load(str(data_dir / "reducer") + '.pkl')
-        else:
-            reducer = None
+        embedding = np.load(path_coords)
+        reducer = joblib.load(path_reducer) if path_reducer.exists() else None
     else:
         if verbose > 0: 
             logger.info("Computing dimensionality reduction")
@@ -394,14 +391,13 @@ def get_reducer(
             else:
                 embedding = data
 
-        path_coords = str(file_path) + '.npy'
         if save_reduced_coords:
             # save reduced coordinates
             data_dir.mkdir(parents=True, exist_ok=True)
             np.save(path_coords, embedding, allow_pickle=False, fix_imports=False)
         if save_reducer:
             # save the reducer object
-            joblib.dump(reducer, str(data_dir / "reducer") + '.pkl')
+            joblib.dump(reducer, path_reducer)
     
     if return_path_coords:
         return embedding, reducer, path_coords
@@ -549,9 +545,9 @@ def get_clusterer(
     else:
         cluster_dir = reducer_dir / f"clusterer-{clusterer_type}"
     cluster_dir.mkdir(parents=True, exist_ok=True)
-    file_path = cluster_dir / name_template.format(**params)
-    labels_path = Path(str(file_path) + '_labels.npy')
-    estimator_path = Path(str(file_path) + '_estimator.joblib')
+    clusterer_name = name_template.format(**params)
+    labels_path = cluster_dir / f'{clusterer_name}_labels.npy'
+    estimator_path = cluster_dir / f'{clusterer_name}_estimator.joblib'
 
     if labels_path.exists() and not force_recompute:
         # load clustered data, and the knn network or the estimator
