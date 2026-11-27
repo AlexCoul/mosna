@@ -3,6 +3,8 @@ Screening of NAS and niches parameters against clinical outcomes.
 """
 
 import logging
+from dataclasses import dataclass, field
+from itertools import product
 import numpy as np
 import pandas as pd
 import matplotlib.pyplot as plt
@@ -105,366 +107,362 @@ def screen_nas_parameters(
 
     assert pred_type in ('binary', 'survival'), "`pred_type` must be 'binary' or 'survival'"
     assert predict_key in ('sample', 'patient'), "`predict_key` must be 'sample' or 'patient'"
-    if pred_type == 'survival':
-        from sksurv.linear_model import CoxnetSurvivalAnalysis
 
-    columns = ['dim_clust', 'n_neighbors', 'metric', 'clusterer_type', 
-                'k_cluster', 'clust_size_param', 'n_clusters', 'normalize', 
-                'l1_ratio', 'alpha']
-    col_types = {
-        'dim_clust': int,
-        'n_neighbors': int,
-        'metric': 'category',
-        'k_cluster': int,
-        'clusterer_type': 'category',
-        'clust_size_param': float,
-        'n_clusters': int,
-        'normalize': 'category',
-        'l1_ratio': float,
-        'alpha': float,
-        }
-    l1_ratios = [.1, .5, .7, .9, .95, .99, 1]
-    min_alpha = 0.001
-
-    if pred_type == 'binary':
-        columns.extend(['score_roc_auc', 'score_ap', 'score_mcc'])
-        col_types['score_roc_auc'] = float
-        col_types['score_ap'] = float
-        col_types['score_mcc'] = float
-        if dir_save_interm is None:
-            dir_save_interm = sof_dir / f'search_LogReg_on_{predict_key}'
-            dir_save_interm.mkdir(parents=True, exist_ok=True)
-    elif pred_type == 'survival':
-        columns.extend(['n_coeffs', 'score'])
-        col_types['n_coeffs'] = int
-        col_types['score'] = float
-        if dir_save_interm is None:
-            dir_save_interm = sof_dir / f'search_CoxPH_on_{predict_key}'
-            dir_save_interm.mkdir(parents=True, exist_ok=True)
+    columns, col_types = _screening_columns(pred_type)
+    if dir_save_interm is None:
+        model_name = 'LogReg' if pred_type == 'binary' else 'CoxPH'
+        dir_save_interm = sof_dir / f'search_{model_name}_on_{predict_key}'
+        dir_save_interm.mkdir(parents=True, exist_ok=True)
 
     aggregated_path = dir_save_interm / 'all_models.parquet'
-    if aggregated_path.exists() and not recompute:
-        if verbose > 0:
-            logger.info('Load NAS hyperparameters search results')
-        all_models = pd.read_parquet(aggregated_path)
-        return all_models
-    elif not aggregated_path.exists() and not recompute:
-        if verbose > 0:
-            logger.info('Aggregate NAS hyperparameters search results')
-        all_models = [pd.read_parquet(file_path) for file_path in dir_save_interm.glob('*.parquet')]
-        if len(all_models) > 0:
-            # compatibility with older version:
-            if 'k_cluster' not in all_models[0].columns:
-                del col_types['k_cluster']
-                if verbose > 1:
-                    logger.info('Loading older version of models, `k_cluster` was not recorded')
-            all_models = pd.concat(all_models, axis=0).astype(col_types)
-            all_models.index = np.arange(len(all_models))
+    if not recompute:
+        all_models = _load_screening_results(dir_save_interm, aggregated_path, col_types, verbose)
+        if all_models is not None:
             return all_models
-    
+
     # if no intermediate file was found or if recompute:
     if verbose > 0:
         logger.info('searching hyperparameters')
-    all_models = []
     if var_aggreg is None:
         logger.warning('To search for the best NAS models, please provide `var_aggreg`.')
         return
     if var_aggreg_samples_info is None:
         logger.warning('To search for the best NAS models, please provide `var_aggreg_samples_info`.')
         return
-        
-    # screen NAS parameters
-    if iter_reducer_type is None:
-        iter_reducer_type = ['umap']
-    if iter_dim_clust is None:
-        iter_dim_clust = [2, 3, 4, 5]
-    if iter_n_neighbors is None:
-        iter_n_neighbors = [15, 45, 75, 100, 200]
-    if iter_k_cluster is None:
-        iter_k_cluster = iter_n_neighbors
-    if iter_metric is None:
-        iter_metric = ['manhattan', 'euclidean', 'cosine']
-    if iter_clusterer_type is None:
-        iter_clusterer_type = ['hdbscan', 'spectral', 'ecg', 'leiden', 'gmm']
-    if clust_size_params is None:
-        clust_size_params = {
-            'spectral': {
-                'clust_size_param_name': 'n_clusters',
-                'iter_clust_size_param': range(3, 20),
-            },
-            'leiden': {
-                'clust_size_param_name': 'resolution',
-                'iter_clust_size_param': [0.1, 0.03, 0.01, 0.003, 0.001],
-            },
-            'hdbscan': {
-                'clust_size_param_name': 'min_cluster_size',
-                'iter_clust_size_param': [50, 200],
-            },
-            'ecg': {
-                'clust_size_param_name': 'ecg_ensemble_size',
-                'iter_clust_size_param': [5, 10, 15, 20],
-            },
-            'gmm': {
-                'clust_size_param_name': 'n_clusters',
-                'iter_clust_size_param': range(3, 20),
-            },
-        }
-    if iter_normalize is None:
-        iter_normalize = ['total', 'niche', 'obs', 'clr', 'niche&obs']
 
+    grid = _ScreeningGrid.from_args(
+        iter_reducer_type, iter_dim_clust, iter_n_neighbors, iter_metric,
+        iter_clusterer_type, iter_normalize, clust_size_params, iter_k_cluster)
+    all_cluster_params = list(grid.cluster_params())
     if show_progress:
-        iter_reducer_type = tqdm(iter_reducer_type, leave=False)
-    for reducer_type in iter_reducer_type:
-        if reducer_type == 'none':
-            iter_dim_clust_used = [0]
-        else:
-            iter_dim_clust_used = iter_dim_clust
-        if show_progress:
-            iter_dim_clust_used = tqdm(iter_dim_clust_used, leave=False)
-        for dim_clust in iter_dim_clust_used:
-            if show_progress:
-                iter_n_neighbors = tqdm(iter_n_neighbors, leave=False)
-            for n_neighbors in iter_n_neighbors:
-                if show_progress:
-                    iter_metric = tqdm(iter_metric, leave=False)
-                for metric in iter_metric:
-                    # avoid clustering given more neighbors than what was used for dim reduction
-                    iter_k_cluster_used = [x for x in iter_k_cluster if x <= n_neighbors]
-                    if show_progress:
-                        iter_k_cluster_used = tqdm(iter_k_cluster_used, leave=False)
-                    for k_cluster in iter_k_cluster_used:
-                        if show_progress:
-                            iter_clusterer_type = tqdm(iter_clusterer_type, leave=False)
-                        for clusterer_type in iter_clusterer_type:
-                            clust_size_param_name = clust_size_params[clusterer_type]['clust_size_param_name']
-                            iter_clust_size_param = clust_size_params[clusterer_type]['iter_clust_size_param']
+        all_cluster_params = tqdm(all_cluster_params, leave=False)
+    model_params = dict(
+        group_col=group_col, var_label=var_label, duration_col=duration_col, event_col=event_col,
+        split_train_test=split_train_test, cv_train=cv_train, cv_adapt=cv_adapt, cv_max=cv_max,
+        n_jobs_gridsearch=n_jobs_gridsearch, verbose=verbose,
+    )
+    plot_params = dict(plot_heatmap=plot_heatmap, plot_alphas=plot_alphas,
+                       plot_best_model_coefs=plot_best_model_coefs, min_score_plot=min_score_plot)
 
-                            if show_progress:
-                                iter_clust_size_param = tqdm(iter_clust_size_param, leave=False)
-                            for clust_size_param in iter_clust_size_param:
-                                cluster_params = {
-                                    'reducer_type': reducer_type,
-                                    'n_neighbors': n_neighbors, 
-                                    'metric': metric,
-                                    'min_dist': 0.0,
-                                    'clusterer_type': clusterer_type, 
-                                    'dim_clust': dim_clust, 
-                                    'k_cluster': k_cluster, 
-                                    # 'flavor': 'CellCharter',
-                                    clust_size_param_name: clust_size_param,
-                                }
-                                str_params = '_'.join([str(key) + '-' + str(val) for key, val in cluster_params.items()])
-                                if verbose > 1:
-                                    logger.info(str_params)
-
-                                cluster_labels, cluster_dir, nb_clust, _ = get_clusterer(var_aggreg, sof_dir, verbose=verbose, **cluster_params)
-                                n_clusters = len(np.unique(cluster_labels))
-                                
-                                # Survival analysis (just heatmap for now)
-                                niches = cluster_labels
-                                if n_clusters >= min_cluster_pred:
-                                    for normalize in iter_normalize:
-                                        str_params = '_'.join([str(key) + '-' + str(val) for key, val in cluster_params.items()])
-                                        str_params = str_params + f'_normalize-{normalize}'
-
-                                        results_path = dir_save_interm / f'{str_params}.parquet'
-                                        new_model = None
-                                        l1_ratio = np.nan
-                                        alpha = np.nan
-                                        score_roc_auc = np.nan
-                                        score_ap = np.nan
-                                        score_mcc = np.nan
-                                        n_coefs = np.nan
-                                        score_cic = np.nan
-
-                                        if results_path.exists() and not recompute:
-                                            if verbose > 2:
-                                                logger.info(f'load {results_path.stem}')
-                                            new_model = pd.read_parquet(results_path)
-                                        else:
-                                            if train_model and n_clusters < max_cluster_pred:
-                                                if verbose > 2:
-                                                    logger.info(f'compute {results_path.stem}')
-                                        
-                                                var_aggreg_niches = var_aggreg_samples_info.copy()
-                                                var_aggreg_niches['niche'] = np.array(niches)
-
-                                                counts = make_niches_composition(var_aggreg_niches[predict_key], niches, var_label=var_label, normalize=normalize)
-                                                counts.index = counts.index.astype(status_pred.index.dtype)
-                                                exo_vars = counts.columns.astype(str).tolist()
-
-                                                df_surv = pd.concat([status_pred, counts], axis=1, join='inner').fillna(0)
-                                                df_surv.columns = df_surv.columns.astype(str)
-                                                df_surv.index.name = var_label
-                                                if drop_nan:
-                                                    n_obs_orig = len(df_surv)
-                                                    df_surv.dropna(axis=0, inplace=True)
-                                                    n_obs = len(df_surv)
-
-                                                if pred_type == 'binary':
-                                                    models = logistic_regression(
-                                                        df_surv[exo_vars + [group_col]],
-                                                        y_name=group_col,
-                                                        col_drop=[var_label],
-                                                        cv_train=cv_train, 
-                                                        cv_adapt=cv_adapt, 
-                                                        cv_max=cv_max,
-                                                        plot_coefs=False,
-                                                        split_train_test=split_train_test,
-                                                        )
-                                                    
-                                                    score_roc_auc = np.nanmax([models[model_type]['score']['ROC AUC'] for model_type in models.keys()])
-                                                    score_ap = np.nanmax([models[model_type]['score']['AP'] for model_type in models.keys()])
-                                                    score_mcc = np.nanmax([models[model_type]['score']['MCC'] for model_type in models.keys()])
-                                                    if verbose > 2:
-                                                        logger.info(f'score ROC AUCc: {score_roc_auc:.3f}')
-                                                        logger.info(f'score AP: {score_ap:.3f}')
-                                                        logger.info(f'score MCC: {score_mcc:.3f}')
-                                                    
-                                                    best_id = np.argmax([models[model_type]['score']['ROC AUC'] for model_type in models.keys()])
-                                                    l1_ratio = [models[model_type]['model'].l1_ratio_[0] for model_type in models.keys()][best_id]
-                                                    alpha = [models[model_type]['model'].C_[0] for model_type in models.keys()][best_id]
-                                                    
-                                                    if score_roc_auc >= min_score_plot:
-                                                        if plot_heatmap:
-                                                            dir_save_figures = _figures_dir(dir_save_interm, cluster_dir)
-
-                                                            try:
-                                                                g, d = plot_heatmap(
-                                                                    df_surv[exo_vars + [group_col]].reset_index(), 
-                                                                    obs_labels=var_label, 
-                                                                    group_var=group_col, 
-                                                                    groups=[0, 1],
-                                                                    group_names=group_cat_mapper,
-                                                                    figsize=(10, 10),
-                                                                    z_score=False,
-                                                                    cmap=sns.color_palette("Reds", as_cmap=True),
-                                                                    return_data=True,
-                                                                    )
-                                                                figname = f"biclustering_{str_params}_roc_auc-{score_roc_auc:.3f}.jpg"
-                                                                g.savefig(dir_save_figures / figname, dpi=150)
-                                                                plt.close(g.figure)
-
-                                                                g, d = plot_heatmap(
-                                                                    df_surv[exo_vars + [group_col]].reset_index(), 
-                                                                    obs_labels=var_label, 
-                                                                    group_var=group_col, 
-                                                                    groups=[0, 1],
-                                                                    group_names=group_cat_mapper,
-                                                                    figsize=(10, 10),
-                                                                    z_score=1,
-                                                                    cmap=sns.color_palette("Reds", as_cmap=True),
-                                                                    return_data=True,
-                                                                    )
-                                                                figname = f"biclustering_{str_params}_roc_auc-{score_roc_auc:.3f}_col_zscored.jpg"
-                                                                g.savefig(dir_save_figures / figname, dpi=150)
-                                                                plt.close(g.figure)
-                                                            except:
-                                                                pass
-
-                                                elif pred_type == 'survival':
-                                                    # non_pred_cols = [patient_col, sample_col, event_col, duration_col]
-                                                    # pred_cols = [x for x in df_surv if x not in non_pred_cols]
-
-                                                    # Xt = OneHotEncoder().fit_transform(X)
-                                                    Xt = df_surv[exo_vars]
-                                                    Xt.columns = Xt.columns.astype(str)
-                                                    y = surv_col_to_numpy(df_surv, event_col, duration_col)
-
-                                                    # Search best CoxPH model
-                                                    models = []
-                                                    scores = []
-                                                    all_cv_results = []
-                                                    for l1_ratio in l1_ratios:
-                                                        if verbose > 1:
-                                                            logger.info(f'l1_ratio: {l1_ratio}')
-                                                        
-                                                        try:
-                                                            coxnet_pipe = make_pipeline(StandardScaler(), CoxnetSurvivalAnalysis(l1_ratio=l1_ratio, alpha_min_ratio=min_alpha, max_iter=100))
-                                                            coxnet_pipe.fit(Xt, y)
-
-                                                            # retrieve best alpha
-                                                            estimated_alphas = coxnet_pipe.named_steps["coxnetsurvivalanalysis"].alphas_
-                                                            # estimated_alphas = [0.1, 0.01]
-
-                                                            cv = KFold(n_splits=5, shuffle=True, random_state=0)
-                                                            gcv = GridSearchCV(
-                                                                make_pipeline(StandardScaler(), CoxnetSurvivalAnalysis(l1_ratio=l1_ratio)),
-                                                                param_grid={"coxnetsurvivalanalysis__alphas": [[v] for v in estimated_alphas]},
-                                                                cv=cv,
-                                                                error_score=0.5,
-                                                                n_jobs=n_jobs_gridsearch,
-                                                            ).fit(Xt, y)
-
-                                                            cv_results = pd.DataFrame(gcv.cv_results_)
-
-                                                            # retrieve best model
-                                                            best_model = gcv.best_estimator_.named_steps["coxnetsurvivalanalysis"]
-
-                                                            models.append(best_model)
-                                                            scores.append(best_model.score(Xt, y))
-                                                            all_cv_results.append(cv_results)
-                                                        except Exception as e:
-                                                            logger.warning(f'Coxnet training failed with l1_ratio {l1_ratio}: {e}')
-                                                    
-                                                    if len(scores) > 0:
-                                                        best_score_id = np.argmax(scores)
-                                                        best_model = models[best_score_id]
-                                                        best_cv = all_cv_results[best_score_id]
-                                                        score_cic = scores[best_score_id] # concordance index right-censored
-                                                        l1_ratio = best_model.l1_ratio
-                                                        alpha = best_model.alphas[0]
-                                                        best_coefs = pd.DataFrame(best_model.coef_, index=Xt.columns, columns=["coefficient"])
-                                                        non_zero = np.sum(best_coefs.iloc[:, 0] != 0)
-                                                        # print(f"Number of non-zero coefficients: {non_zero}")
-                                                        non_zero_coefs = best_coefs.query("coefficient != 0")
-                                                        coef_order = non_zero_coefs.abs().sort_values("coefficient").index
-                                                        n_coefs = len(non_zero_coefs)
-
-                                                        if plot_alphas:
-                                                            alphas = cv_results.param_coxnetsurvivalanalysis__alphas.map(lambda x: x[0])
-                                                            mean = cv_results.mean_test_score
-                                                            std = cv_results.std_test_score
-
-                                                            fig, ax = plt.subplots(figsize=(9, 6))
-                                                            ax.plot(alphas, mean)
-                                                            ax.fill_between(alphas, mean - std, mean + std, alpha=0.15)
-                                                            ax.set_xscale("log")
-                                                            ax.set_ylabel("concordance index")
-                                                            ax.set_xlabel("alpha")
-                                                            ax.axvline(gcv.best_params_["coxnetsurvivalanalysis__alphas"][0], c="C1")
-                                                            ax.axhline(0.5, color="grey", linestyle="--")
-                                                            ax.grid(True)
-                                                            fig.savefig(_figures_dir(dir_save_interm, cluster_dir) / f"alphas_{str_params}.jpg",
-                                                                        bbox_inches='tight', facecolor='white', dpi=150)
-                                                            plt.close(fig)
-
-                                                        if plot_best_model_coefs:
-                                                            fig, ax = plt.subplots(figsize=(6, 8))
-                                                            non_zero_coefs.loc[coef_order].plot.barh(ax=ax, legend=False)
-                                                            ax.set_xlabel("coefficient")
-                                                            ax.set_title(f'l1_ratio: {l1_ratio}  alpha: {alpha:.3g}  score: {score_cic:.3g}')
-                                                            ax.grid(True)
-                                                            fig.savefig(_figures_dir(dir_save_interm, cluster_dir) / f"coefficients_{str_params}.jpg",
-                                                                        bbox_inches='tight', facecolor='white', dpi=150)
-                                                            plt.close(fig)
-                                            
-                                            new_model = [dim_clust, n_neighbors, metric, clusterer_type, k_cluster, 
-                                                         clust_size_param, n_clusters, normalize, l1_ratio, alpha]
-                                            if pred_type == 'binary':
-                                                new_model.extend([score_roc_auc, score_ap, score_mcc])
-                                            elif pred_type == 'survival':
-                                                new_model.extend([n_coefs, score_cic])
-                                            new_model = pd.DataFrame(data=np.array(new_model).reshape((1, -1)), columns=columns)
-                                            new_model = new_model.astype(col_types)
-                                            new_model.to_parquet(results_path)
-                                        
-                                        all_models.append(new_model.values.ravel())
+    all_models = []
+    for cluster_params, clust_size_param in all_cluster_params:
+        str_cluster = '_'.join([str(key) + '-' + str(val) for key, val in cluster_params.items()])
+        if verbose > 1:
+            logger.info(str_cluster)
+        niches, cluster_dir, _, _ = get_clusterer(var_aggreg, sof_dir, verbose=verbose, **cluster_params)
+        n_clusters = len(np.unique(niches))
+        if n_clusters < min_cluster_pred:
+            continue
+        for normalize in grid.normalize:
+            str_params = str_cluster + f'_normalize-{normalize}'
+            results_path = dir_save_interm / f'{str_params}.parquet'
+            if results_path.exists() and not recompute:
+                if verbose > 2:
+                    logger.info(f'load {results_path.stem}')
+                new_model = pd.read_parquet(results_path)
+            else:
+                results = _NAN_RESULTS[pred_type].copy()
+                if train_model and n_clusters < max_cluster_pred:
+                    if verbose > 2:
+                        logger.info(f'compute {results_path.stem}')
+                    df_surv, exo_vars = _niches_composition_table(
+                        status_pred, var_aggreg_samples_info, niches, predict_key,
+                        var_label, normalize, drop_nan)
+                    figures_dir = None
+                    if plot_heatmap or plot_alphas or plot_best_model_coefs:
+                        figures_dir = _figures_dir(dir_save_interm, cluster_dir)
+                    if pred_type == 'binary':
+                        results = _screen_binary_model(df_surv, exo_vars, str_params, figures_dir,
+                                                       **model_params, **plot_params)
+                    else:
+                        results = _screen_survival_model(df_surv, exo_vars, str_params, figures_dir,
+                                                         **model_params, **plot_params)
+                new_model = [cluster_params['dim_clust'], cluster_params['n_neighbors'], cluster_params['metric'],
+                             cluster_params['clusterer_type'], cluster_params['k_cluster'],
+                             clust_size_param, n_clusters, normalize] + list(results.values())
+                new_model = pd.DataFrame(data=np.array(new_model).reshape((1, -1)), columns=columns)
+                new_model = new_model.astype(col_types)
+                new_model.to_parquet(results_path)
+            all_models.append(new_model.values.ravel())
 
     all_models = pd.DataFrame(all_models, columns=columns)
     all_models = all_models.astype(col_types)
     all_models.to_parquet(aggregated_path)
     return all_models
+
+
+# ------ helpers of screen_nas_parameters ------
+
+_L1_RATIOS = [.1, .5, .7, .9, .95, .99, 1]
+_MIN_ALPHA = 0.001
+# results of a model, in the order of the screening table columns, before training
+_NAN_RESULTS = {
+    'binary': {'l1_ratio': np.nan, 'alpha': np.nan, 'score_roc_auc': np.nan,
+               'score_ap': np.nan, 'score_mcc': np.nan},
+    'survival': {'l1_ratio': np.nan, 'alpha': np.nan, 'n_coeffs': np.nan, 'score': np.nan},
+}
+_DEFAULT_CLUST_SIZE_PARAMS = {
+    'spectral': {'clust_size_param_name': 'n_clusters', 'iter_clust_size_param': range(3, 20)},
+    'leiden': {'clust_size_param_name': 'resolution', 'iter_clust_size_param': [0.1, 0.03, 0.01, 0.003, 0.001]},
+    'hdbscan': {'clust_size_param_name': 'min_cluster_size', 'iter_clust_size_param': [50, 200]},
+    'ecg': {'clust_size_param_name': 'ecg_ensemble_size', 'iter_clust_size_param': [5, 10, 15, 20]},
+    'gmm': {'clust_size_param_name': 'n_clusters', 'iter_clust_size_param': range(3, 20)},
+}
+
+
+@dataclass(frozen=True)
+class _ScreeningGrid:
+    """Grid of dimensionality reduction, clustering and normalization
+    parameters screened by :func:`screen_nas_parameters`."""
+    reducer_type: list = field(default_factory=lambda: ['umap'])
+    dim_clust: list = field(default_factory=lambda: [2, 3, 4, 5])
+    n_neighbors: list = field(default_factory=lambda: [15, 45, 75, 100, 200])
+    metric: list = field(default_factory=lambda: ['manhattan', 'euclidean', 'cosine'])
+    clusterer_type: list = field(default_factory=lambda: ['hdbscan', 'spectral', 'ecg', 'leiden', 'gmm'])
+    normalize: list = field(default_factory=lambda: ['total', 'niche', 'obs', 'clr', 'niche&obs'])
+    clust_size_params: dict = field(default_factory=lambda: dict(_DEFAULT_CLUST_SIZE_PARAMS))
+    k_cluster: list = None  # defaults to n_neighbors
+
+    @classmethod
+    def from_args(cls, reducer_type, dim_clust, n_neighbors, metric, clusterer_type,
+                  normalize, clust_size_params, k_cluster):
+        """Grid from the ``iter_*`` arguments, None values take the defaults."""
+        args = dict(reducer_type=reducer_type, dim_clust=dim_clust, n_neighbors=n_neighbors,
+                    metric=metric, clusterer_type=clusterer_type, normalize=normalize,
+                    clust_size_params=clust_size_params, k_cluster=k_cluster)
+        return cls(**{key: val for key, val in args.items() if val is not None})
+
+    def cluster_params(self):
+        """Yield the parameters of each screened clustering, for
+        :func:`get_clusterer`, and the value of its cluster size parameter."""
+        k_cluster = self.n_neighbors if self.k_cluster is None else self.k_cluster
+        for reducer_type in self.reducer_type:
+            dim_clusts = [0] if reducer_type == 'none' else self.dim_clust
+            for dim_clust, n_neighbors, metric in product(dim_clusts, self.n_neighbors, self.metric):
+                # avoid clustering given more neighbors than what was used for dim reduction
+                k_cluster_used = [x for x in k_cluster if x <= n_neighbors]
+                for k_clust, clusterer_type in product(k_cluster_used, self.clusterer_type):
+                    size_params = self.clust_size_params[clusterer_type]
+                    for clust_size_param in size_params['iter_clust_size_param']:
+                        cluster_params = {
+                            'reducer_type': reducer_type,
+                            'n_neighbors': n_neighbors,
+                            'metric': metric,
+                            'min_dist': 0.0,
+                            'clusterer_type': clusterer_type,
+                            'dim_clust': dim_clust,
+                            'k_cluster': k_clust,
+                            size_params['clust_size_param_name']: clust_size_param,
+                        }
+                        yield cluster_params, clust_size_param
+
+
+def _screening_columns(pred_type):
+    """Columns and their types of the table of screened models."""
+    col_types = {
+        'dim_clust': int,
+        'n_neighbors': int,
+        'metric': 'category',
+        'clusterer_type': 'category',
+        'k_cluster': int,
+        'clust_size_param': float,
+        'n_clusters': int,
+        'normalize': 'category',
+        'l1_ratio': float,
+        'alpha': float,
+        }
+    if pred_type == 'binary':
+        col_types.update({'score_roc_auc': float, 'score_ap': float, 'score_mcc': float})
+    else:
+        col_types.update({'n_coeffs': int, 'score': float})
+    return list(col_types), col_types
+
+
+def _load_screening_results(dir_save_interm, aggregated_path, col_types, verbose):
+    """Screening results already computed, aggregated or per model, if any."""
+    if aggregated_path.exists():
+        if verbose > 0:
+            logger.info('Load NAS hyperparameters search results')
+        return pd.read_parquet(aggregated_path)
+    if verbose > 0:
+        logger.info('Aggregate NAS hyperparameters search results')
+    all_models = [pd.read_parquet(file_path) for file_path in dir_save_interm.glob('*.parquet')]
+    if len(all_models) == 0:
+        return None
+    col_types = dict(col_types)
+    # compatibility with older version:
+    if 'k_cluster' not in all_models[0].columns:
+        del col_types['k_cluster']
+        if verbose > 1:
+            logger.info('Loading older version of models, `k_cluster` was not recorded')
+    all_models = pd.concat(all_models, axis=0).astype(col_types)
+    all_models.index = np.arange(len(all_models))
+    return all_models
+
+
+def _niches_composition_table(status_pred, var_aggreg_samples_info, niches, predict_key,
+                              var_label, normalize, drop_nan):
+    """Clinical data joined with the niches composition of each sample or
+    patient, and the names of the composition variables."""
+    counts = make_niches_composition(var_aggreg_samples_info[predict_key], niches,
+                                     var_label=var_label, normalize=normalize)
+    counts.index = counts.index.astype(status_pred.index.dtype)
+    exo_vars = counts.columns.astype(str).tolist()
+    df_surv = pd.concat([status_pred, counts], axis=1, join='inner').fillna(0)
+    df_surv.columns = df_surv.columns.astype(str)
+    df_surv.index.name = var_label
+    if drop_nan:
+        df_surv.dropna(axis=0, inplace=True)
+    return df_surv, exo_vars
+
+
+def _screen_binary_model(df_surv, exo_vars, str_params, figures_dir, group_col, var_label,
+                         split_train_test, cv_train, cv_adapt, cv_max, plot_heatmap,
+                         min_score_plot, verbose, **kwargs):
+    """Train logistic regressions of a binary response on the niches
+    composition, returns the hyperparameters and scores of the best one."""
+    models = logistic_regression(
+        df_surv[exo_vars + [group_col]],
+        y_name=group_col,
+        col_drop=[var_label],
+        cv_train=cv_train,
+        cv_adapt=cv_adapt,
+        cv_max=cv_max,
+        plot_coefs=False,
+        plot_confusion_matrix=False,
+        split_train_test=split_train_test,
+        compare_null_model=False,
+        verbose=0,
+        )
+    scores = {metric: np.nanmax([model['score'][metric] for model in models.values()])
+              for metric in ['ROC AUC', 'AP', 'MCC']}
+    if verbose > 2:
+        for metric, score in scores.items():
+            logger.info(f'score {metric}: {score:.3f}')
+    best_model = list(models.values())[np.argmax([model['score']['ROC AUC'] for model in models.values()])]
+
+    if plot_heatmap and scores['ROC AUC'] >= min_score_plot:
+        _save_screening_heatmaps(df_surv[exo_vars + [group_col]].reset_index(), var_label,
+                                 group_col, figures_dir, str_params, scores['ROC AUC'])
+    return {
+        'l1_ratio': best_model['model'].l1_ratio_[0],
+        'alpha': best_model['model'].C_[0],
+        'score_roc_auc': scores['ROC AUC'],
+        'score_ap': scores['AP'],
+        'score_mcc': scores['MCC'],
+    }
+
+
+def _save_screening_heatmaps(data, var_label, group_col, figures_dir, str_params, score_roc_auc):
+    """Save heatmaps of the niches composition, raw and z-scored by column."""
+    try:
+        for z_score, suffix in [(False, ''), (1, '_col_zscored')]:
+            g, d = plot_heatmap(
+                data,
+                obs_labels=var_label,
+                group_var=group_col,
+                groups=[0, 1],
+                group_names=group_cat_mapper,
+                figsize=(10, 10),
+                z_score=z_score,
+                cmap=sns.color_palette("Reds", as_cmap=True),
+                return_data=True,
+                )
+            figname = f"biclustering_{str_params}_roc_auc-{score_roc_auc:.3f}{suffix}.jpg"
+            g.savefig(figures_dir / figname, dpi=150)
+            plt.close(g.figure)
+    except:
+        pass
+
+
+def _screen_survival_model(df_surv, exo_vars, str_params, figures_dir, duration_col, event_col,
+                           n_jobs_gridsearch, plot_alphas, plot_best_model_coefs, verbose, **kwargs):
+    """Train Coxnet survival models on the niches composition, returns the
+    hyperparameters, number of non-null coefficients and concordance index
+    of the best one."""
+    from sksurv.linear_model import CoxnetSurvivalAnalysis
+
+    Xt = df_surv[exo_vars]
+    Xt.columns = Xt.columns.astype(str)
+    y = surv_col_to_numpy(df_surv, event_col, duration_col)
+
+    # search the best Coxnet model for each l1 ratio
+    models, scores, all_cv_results = [], [], []
+    for l1_ratio in _L1_RATIOS:
+        if verbose > 1:
+            logger.info(f'l1_ratio: {l1_ratio}')
+        try:
+            coxnet_pipe = make_pipeline(StandardScaler(), CoxnetSurvivalAnalysis(
+                l1_ratio=l1_ratio, alpha_min_ratio=_MIN_ALPHA, max_iter=100))
+            coxnet_pipe.fit(Xt, y)
+            estimated_alphas = coxnet_pipe.named_steps["coxnetsurvivalanalysis"].alphas_
+
+            cv = KFold(n_splits=5, shuffle=True, random_state=0)
+            gcv = GridSearchCV(
+                make_pipeline(StandardScaler(), CoxnetSurvivalAnalysis(l1_ratio=l1_ratio)),
+                param_grid={"coxnetsurvivalanalysis__alphas": [[v] for v in estimated_alphas]},
+                cv=cv,
+                error_score=0.5,
+                n_jobs=n_jobs_gridsearch,
+            ).fit(Xt, y)
+            best_model = gcv.best_estimator_.named_steps["coxnetsurvivalanalysis"]
+            models.append(best_model)
+            scores.append(best_model.score(Xt, y))
+            all_cv_results.append(pd.DataFrame(gcv.cv_results_))
+        except Exception as e:
+            logger.warning(f'Coxnet training failed with l1_ratio {l1_ratio}: {e}')
+
+    results = _NAN_RESULTS['survival'].copy()
+    if len(scores) == 0:
+        return results
+    best_score_id = np.argmax(scores)
+    best_model = models[best_score_id]
+    best_coefs = pd.DataFrame(best_model.coef_, index=Xt.columns, columns=["coefficient"])
+    non_zero_coefs = best_coefs.query("coefficient != 0")
+    results.update({
+        'l1_ratio': best_model.l1_ratio,
+        'alpha': best_model.alphas[0],
+        'n_coeffs': len(non_zero_coefs),
+        # concordance index right-censored
+        'score': scores[best_score_id],
+    })
+    if plot_alphas:
+        _save_coxnet_alphas_plot(all_cv_results[best_score_id], results['alpha'],
+                                 figures_dir / f"alphas_{str_params}.jpg")
+    if plot_best_model_coefs:
+        title = f"l1_ratio: {results['l1_ratio']}  alpha: {results['alpha']:.3g}  score: {results['score']:.3g}"
+        _save_coxnet_coefs_plot(non_zero_coefs, title, figures_dir / f"coefficients_{str_params}.jpg")
+    return results
+
+
+def _save_coxnet_alphas_plot(cv_results, best_alpha, path):
+    """Save the plot of the concordance index vs the penalization strength."""
+    alphas = cv_results.param_coxnetsurvivalanalysis__alphas.map(lambda x: x[0])
+    mean = cv_results.mean_test_score
+    std = cv_results.std_test_score
+    fig, ax = plt.subplots(figsize=(9, 6))
+    ax.plot(alphas, mean)
+    ax.fill_between(alphas, mean - std, mean + std, alpha=0.15)
+    ax.set_xscale("log")
+    ax.set_ylabel("concordance index")
+    ax.set_xlabel("alpha")
+    ax.axvline(best_alpha, c="C1")
+    ax.axhline(0.5, color="grey", linestyle="--")
+    ax.grid(True)
+    fig.savefig(path, bbox_inches='tight', facecolor='white', dpi=150)
+    plt.close(fig)
+
+
+def _save_coxnet_coefs_plot(non_zero_coefs, title, path):
+    """Save the bar plot of the non-null coefficients of a Coxnet model."""
+    coef_order = non_zero_coefs.abs().sort_values("coefficient").index
+    fig, ax = plt.subplots(figsize=(6, 8))
+    non_zero_coefs.loc[coef_order].plot.barh(ax=ax, legend=False)
+    ax.set_xlabel("coefficient")
+    ax.set_title(title)
+    ax.grid(True)
+    fig.savefig(path, bbox_inches='tight', facecolor='white', dpi=150)
+    plt.close(fig)
 
 
 def _figures_dir(dir_save_interm, cluster_dir):

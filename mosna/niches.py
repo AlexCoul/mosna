@@ -482,10 +482,16 @@ def get_clusterer(
     
     Returns
     -------
-    embedding : ndarray
-        Reduced coordinates of the dataset.
-    reducer : object
-        The DR model, its type depends on the choosen DR method.
+    cluster_labels : ndarray
+        Cluster label of each observation.
+    cluster_dir : Path
+        Directory where the clustering results are stored.
+    nb_clust : int
+        Number of clusters.
+    output : DataFrame or object
+        For graph-based clusterers ('leiden', 'ecg', 'spectral'), the edges
+        table of the knn graph in the reduced space, else the fitted estimator
+        (None if it was not saved).
 
     Example
     -------
@@ -494,22 +500,13 @@ def get_clusterer(
     >>> cluster_labels, cluster_dir, nb_clust, G = get_clusterer(data, "test")
     """
     gpu_clustering = _use_gpu_clustering()
-    if gpu_clustering:
-        import cudf
-        import cugraph
-        from cuml import HDBSCAN
-        from cuml.cluster.hdbscan import all_points_membership_vectors
-    else:
-        from hdbscan import HDBSCAN, all_points_membership_vectors
-        import leidenalg as la
     n_neighbors = int(n_neighbors)
     dim_clust = int(dim_clust)
-    min_dist = float(min_dist)          
-    
+    min_dist = float(min_dist)
+
     # API compatibility
     if resolution_parameter is not None:
-        resolution_parameter = float(resolution_parameter)  
-        resolution = resolution_parameter
+        resolution = float(resolution_parameter)
 
     if flavor is not None:
         if flavor == 'UTAG':
@@ -519,220 +516,220 @@ def get_clusterer(
             clusterer_type = 'gmm'
             if n_clusters is None:
                 n_clusters = 10
-    reducer_name = make_reducer_name(reducer_type, dim_clust, n_neighbors, metric, min_dist)
-    reducer_dir = Path(data_dir) / reducer_name
+    if clusterer_type not in _CLUSTERERS:
+        raise ValueError(f"`clusterer_type` must be one of {list(_CLUSTERERS)}, not {clusterer_type!r}")
     k_cluster = int(k_cluster)
     if avoid_neigh_overflow and k_cluster > n_neighbors:
         if verbose > 0:
             logger.info(f'setting k_cluster = {k_cluster} to n_neighbors: {n_neighbors}')
         k_cluster = n_neighbors
 
-    if clusterer_type == "leiden":
-        cluster_dir = reducer_dir / f"clusterer-{clusterer_type}_n_neighbors-{k_cluster}"
-        cluster_dir.mkdir(parents=True, exist_ok=True)
-        clusterer_name = f"leiden_resolution-{resolution}"
-        # knn network in reduced space, common to several clustering methods:
-        reduced_net_path = reducer_dir / f'edges_n_neighbors-{k_cluster}.parquet'
-    elif clusterer_type == "ecg":
-        cluster_dir = reducer_dir / f"clusterer-{clusterer_type}_n_neighbors-{k_cluster}"
-        cluster_dir.mkdir(parents=True, exist_ok=True)
-        clusterer_name = f"ecg_min_weight-{ecg_min_weight}_ensemble_size-{ecg_ensemble_size}"
-        reduced_net_path = reducer_dir / f'edges_n_neighbors-{k_cluster}.parquet'
-    elif clusterer_type == "spectral":
-        assert n_clusters is not None
-        cluster_dir = reducer_dir / f"clusterer-{clusterer_type}_n_neighbors-{k_cluster}"
-        cluster_dir.mkdir(parents=True, exist_ok=True)
-        clusterer_name = f"spectral_n_clusters-{n_clusters}"
-        reduced_net_path = reducer_dir / f'edges_n_neighbors-{k_cluster}.parquet'
-    elif clusterer_type == "hdbscan":
-        assert min_cluster_size is not None
-        cluster_dir = reducer_dir / f"clusterer-{clusterer_type}"
-        cluster_dir.mkdir(parents=True, exist_ok=True)
-        clusterer_name = f"hdbscan_min_cluster_size-{min_cluster_size}_noise_to_cluster-{noise_to_cluster}"
-    elif clusterer_type == "gmm":
-        assert n_clusters is not None
-        cluster_dir = reducer_dir / f"clusterer-{clusterer_type}"
-        cluster_dir.mkdir(parents=True, exist_ok=True)
-        clusterer_name = f"gmm_n_clusters-{n_clusters}"
-    file_path = cluster_dir / clusterer_name
+    params = {
+        'resolution': resolution,
+        'n_clusters': n_clusters,
+        'ecg_min_weight': ecg_min_weight,
+        'ecg_ensemble_size': ecg_ensemble_size,
+        'min_cluster_size': min_cluster_size,
+        'noise_to_cluster': noise_to_cluster,
+        'use_gpu': use_gpu,
+        'random_state': random_state,
+    }
+    cluster_fct, on_graph, name_template = _CLUSTERERS[clusterer_type]
+    if clusterer_type in ('spectral', 'gmm'):
+        assert n_clusters is not None, f"`n_clusters` is needed by the {clusterer_type} clusterer"
+    elif clusterer_type == 'hdbscan':
+        assert min_cluster_size is not None, "`min_cluster_size` is needed by the hdbscan clusterer"
 
-    if os.path.exists(str(file_path) + '_labels.npy') and not force_recompute:
-        # load clustered data
-        if verbose > 0: 
-            logger.info("Loading clusterer object and cluster labels")
-        cluster_labels = np.load(str(file_path) + '_labels.npy')
-        nb_clust = len(np.unique(cluster_labels))
-        if verbose > 0: 
-            logger.info(f"There are {nb_clust} clusters")
-        
-        # load estimator or network data for return
-        if clusterer_type in ['leiden', 'ecg', 'spectral']:
-            try:
-                if gpu_clustering:
-                    edges = cudf.read_parquet(reduced_net_path)
-                else:
-                    edges = pd.read_parquet(reduced_net_path)
-            except FileNotFoundError:
-                edges = None
-        elif clusterer_type in ["hdbscan", "gmm"]:
-            try:
-                clusterer = joblib.load(str(file_path) + '_clusterer.joblib')
-            except FileNotFoundError:
-                clusterer = None
-        save_net_data = False
+    reducer_name = make_reducer_name(reducer_type, dim_clust, n_neighbors, metric, min_dist)
+    reducer_dir = Path(data_dir) / reducer_name
+    if on_graph:
+        cluster_dir = reducer_dir / f"clusterer-{clusterer_type}_n_neighbors-{k_cluster}"
+        # knn network in reduced space, common to several clustering methods
+        reduced_net_path = reducer_dir / f'edges_n_neighbors-{k_cluster}.parquet'
     else:
-        # get the embedding of data
-        embedding, _ = get_reducer(
-            data, data_dir, reducer_type, dim_clust, n_neighbors, 
-            metric, min_dist, random_state=random_state, verbose=verbose)
-        if verbose > 0: 
-            logger.info("Performing clustering")
+        cluster_dir = reducer_dir / f"clusterer-{clusterer_type}"
+    cluster_dir.mkdir(parents=True, exist_ok=True)
+    file_path = cluster_dir / name_template.format(**params)
+    labels_path = Path(str(file_path) + '_labels.npy')
+    estimator_path = Path(str(file_path) + '_estimator.joblib')
 
-        if clusterer_type in ['leiden', 'ecg', 'spectral']:
-            if reduced_net_path.exists():
-                if verbose > 1:
-                    logger.info('loading knn graph')
-                if gpu_clustering:
-                    edges = cudf.read_parquet(reduced_net_path)
-                    # send edges to GPU, with dummy weights
-                    G = cugraph.Graph()
-                    G.from_cudf_edgelist(
-                        edges, 
-                        source='src', 
-                        destination='dst', 
-                        edge_attr='weight', 
-                        renumber=False,
-                        )
-                else:
-                    edges = pd.read_parquet(reduced_net_path)
-                    embedding_pairs = edges[['src', 'dst']].values
-                    A_knn = ty.vectors_to_csr(embedding_pairs, n_nodes=len(embedding))
-                    G = ty.to_iGraph(embedding, A_knn)
-            else:
-                # need to build knn graph
-                if verbose > 1:
-                    logger.info('building knn graph')
-                # from the UMAP documentation:
-                # "By default UMAP embeds data into Euclidean space"
-                # so the clusterer should use the Euclidean metric
-                embedding_A = ty.build_knn(embedding, k=k_cluster, metric='euclidean')
-                embedding_pairs = ty.csr_to_edge_pairs(embedding_A)
-
-                if gpu_clustering:
-                    # send edges to GPU, with dummy weights
-                    edges_np = np.hstack((embedding_pairs, np.ones((len(embedding_pairs), 1)))).astype(np.int32)
-                    edges = cudf.DataFrame(edges_np, columns=['src', 'dst', 'weight'])
-                    G = cugraph.Graph()
-                    G.from_cudf_edgelist(
-                        edges, 
-                        source='src', 
-                        destination='dst', 
-                        edge_attr='weight', 
-                        renumber=False,
-                        )
-                else:
-                    edges_np = np.hstack((embedding_pairs, np.ones((len(embedding_pairs), 1)))).astype(np.int32)
-                    edges = pd.DataFrame(edges_np, columns=['src', 'dst', 'weight'])
-                    G = ty.to_iGraph(embedding, embedding_A)
-                    
-            if clusterer_type == "leiden":
-                if gpu_clustering:
-                    if verbose > 1:
-                        logger.info("performing leiden clustering on GPU")    
-                    partition, modularity_score = cugraph.leiden(G, max_iter=100, resolution=resolution)
-                    cluster_labels = partition['partition'].values
-                else:
-                    if verbose > 1:
-                        logger.info("performing leiden clustering on CPU")
-                    partition = la.find_partition(G, la.RBConfigurationVertexPartition, resolution_parameter=resolution, seed=0)
-                    # or other partition such as la.RBERVertexPartition
-                    cluster_labels = np.array(partition.membership)
-
-            elif clusterer_type == "ecg":
-                if gpu_clustering:
-                    if verbose > 1:
-                        logger.info("performing ECG clustering on GPU")
-                    partition = cugraph.ecg(G, min_weight=ecg_min_weight, ensemble_size=ecg_ensemble_size)
-                    cluster_labels = partition['partition'].values
-                else:
-                    raise RuntimeError('ecg clustering requires the cugraph library')
-
-            elif clusterer_type == "spectral":
-                if gpu_clustering:
-                    if verbose > 1:
-                        logger.info("performing spectral clustering on GPU")
-                    partition = cugraph.spectralBalancedCutClustering(G, n_clusters)
-                    cluster_labels = partition['cluster'].values
-                else:
-                    if verbose > 1:
-                        logger.info("performing spectral clustering on CPU")
-                    from sklearn.cluster import SpectralClustering
-                    cluster_labels = SpectralClustering(
-                        n_clusters=n_clusters, 
-                        assign_labels='discretize', 
-                        random_state=0,
-                        ).fit_predict(embedding)
-
-        elif clusterer_type == 'hdbscan':
-            if min_cluster_size < 1:
-                min_cluster_size = int(min_cluster_size * len(embedding))
-            args_clust = {}
-            if not gpu_clustering:
-                args_clust['core_dist_n_jobs'] = cpu_count()
-            
-            if noise_to_cluster:
-                clusterer = HDBSCAN(
-                    min_cluster_size=min_cluster_size, 
-                    min_samples=None, 
-                    prediction_data=True, 
-                    **args_clust,
-                )
-                clusterer.fit(embedding)
-                soft_clusters = all_points_membership_vectors(clusterer)
-                if len(soft_clusters.shape) > 1:
-                    cluster_labels = soft_clusters.argmax(axis=1)
-                else:
-                    cluster_labels = soft_clusters
-            else:
-                clusterer = HDBSCAN( 
-                    min_cluster_size=min_cluster_size, 
-                    min_samples=1,
-                    **args_clust,
-                )
-                clusterer.fit(embedding)
-                cluster_labels = clusterer.labels_
-
-        elif clusterer_type == "gmm":
-            from torchgmm.bayes import GaussianMixture
-            if use_gpu:
-                if verbose > 1:
-                    logger.info("performing GMM clustering on GPU")
-                clusterer = GaussianMixture(n_clusters, trainer_params=dict(accelerator='gpu', devices=1))
-            else:
-                if verbose > 1:
-                    logger.info("performing GMM clustering on CPU")
-                clusterer = GaussianMixture(n_clusters)
-            # make cluster predictions
-            clusterer.fit(embedding.astype(np.float32))
-            cluster_labels = np.array(clusterer.predict(embedding.astype(np.float32)))
-            
-        # make sure cluster_labels is numpy array
-        cluster_labels = to_numpy(cluster_labels)
-
+    if labels_path.exists() and not force_recompute:
+        # load clustered data, and the knn network or the estimator
+        if verbose > 0:
+            logger.info("Loading clusterer object and cluster labels")
+        cluster_labels = np.load(labels_path)
         nb_clust = len(np.unique(cluster_labels))
-        if verbose > 0: 
-            logger.info(f"Found {nb_clust} clusters")
-        # save cluster labels
-        np.save(str(file_path) + '_labels.npy', cluster_labels, allow_pickle=False)
-    if clusterer_type in ["leiden", "ecg", "spectral"]:
-        if save_net_data:
-            edges.to_parquet(reduced_net_path)
-        return cluster_labels, cluster_dir, nb_clust, edges
-    elif clusterer_type in ["hdbscan", "gmm"]:
-        if save_net_data:
-            joblib.dump(clusterer, str(file_path) + '_estimator.joblib')
-        return cluster_labels, cluster_dir, nb_clust, clusterer
+        if verbose > 0:
+            logger.info(f"There are {nb_clust} clusters")
+        if on_graph:
+            output = _read_edges(reduced_net_path, gpu_clustering) if reduced_net_path.exists() else None
+        else:
+            output = joblib.load(estimator_path) if estimator_path.exists() else None
+        return cluster_labels, cluster_dir, nb_clust, output
 
+    # get the embedding of data
+    embedding, _ = get_reducer(
+        data, data_dir, reducer_type, dim_clust, n_neighbors,
+        metric, min_dist, random_state=random_state, verbose=verbose)
+    if verbose > 0:
+        logger.info("Performing clustering")
+    if on_graph:
+        G, output = _knn_graph(embedding, k_cluster, reduced_net_path, gpu_clustering, verbose)
+        cluster_labels = cluster_fct(G, embedding, gpu_clustering, verbose, **params)
+    else:
+        cluster_labels, output = cluster_fct(embedding, gpu_clustering, verbose, **params)
+    # make sure cluster_labels is numpy array
+    cluster_labels = to_numpy(cluster_labels)
+    nb_clust = len(np.unique(cluster_labels))
+    if verbose > 0:
+        logger.info(f"Found {nb_clust} clusters")
+    np.save(labels_path, cluster_labels, allow_pickle=False)
+    if save_net_data:
+        if on_graph:
+            output.to_parquet(reduced_net_path)
+        else:
+            joblib.dump(output, estimator_path)
+    return cluster_labels, cluster_dir, nb_clust, output
+
+
+# ------ clustering backends of get_clusterer ------
+# Graph-based clusterers take the knn graph of the embedding (igraph on CPU,
+# cugraph on GPU) and return cluster labels; the other ones take the embedding
+# and return cluster labels and the fitted estimator.
+
+def _read_edges(path, gpu_clustering):
+    if gpu_clustering:
+        import cudf
+        return cudf.read_parquet(path)
+    return pd.read_parquet(path)
+
+
+def _knn_graph(embedding, k_cluster, reduced_net_path, gpu_clustering, verbose):
+    """Load or build the knn graph of the embedding, returns the graph and its edges table."""
+    if reduced_net_path.exists():
+        if verbose > 1:
+            logger.info('loading knn graph')
+        edges = _read_edges(reduced_net_path, gpu_clustering)
+        A_knn = None
+    else:
+        if verbose > 1:
+            logger.info('building knn graph')
+        # from the UMAP documentation: "By default UMAP embeds data into
+        # Euclidean space", so the clusterer uses the Euclidean metric
+        A_knn = ty.build_knn(embedding, k=k_cluster, metric='euclidean')
+        pairs = ty.csr_to_edge_pairs(A_knn)
+        # dummy weights
+        edges_np = np.hstack((pairs, np.ones((len(pairs), 1)))).astype(np.int32)
+        if gpu_clustering:
+            import cudf
+            edges = cudf.DataFrame(edges_np, columns=['src', 'dst', 'weight'])
+        else:
+            edges = pd.DataFrame(edges_np, columns=['src', 'dst', 'weight'])
+
+    if gpu_clustering:
+        import cugraph
+        G = cugraph.Graph()
+        G.from_cudf_edgelist(edges, source='src', destination='dst', edge_attr='weight', renumber=False)
+    else:
+        if A_knn is None:
+            A_knn = ty.vectors_to_csr(edges[['src', 'dst']].values, n_nodes=len(embedding))
+        G = ty.to_iGraph(A_knn)
+    return G, edges
+
+
+def _cluster_leiden(G, embedding, gpu_clustering, verbose, resolution, **params):
+    if gpu_clustering:
+        import cugraph
+        if verbose > 1:
+            logger.info("performing leiden clustering on GPU")
+        partition, _ = cugraph.leiden(G, max_iter=100, resolution=resolution)
+        return partition['partition'].values
+    import leidenalg as la
+    if verbose > 1:
+        logger.info("performing leiden clustering on CPU")
+    partition = la.find_partition(G, la.RBConfigurationVertexPartition,
+                                  resolution_parameter=resolution, seed=0)
+    return np.array(partition.membership)
+
+
+def _cluster_ecg(G, embedding, gpu_clustering, verbose, ecg_min_weight, ecg_ensemble_size, **params):
+    if not gpu_clustering:
+        raise RuntimeError('ecg clustering requires the cugraph library')
+    import cugraph
+    if verbose > 1:
+        logger.info("performing ECG clustering on GPU")
+    partition = cugraph.ecg(G, min_weight=ecg_min_weight, ensemble_size=ecg_ensemble_size)
+    if isinstance(partition, tuple):
+        # recent cugraph versions also return the modularity
+        partition = partition[0]
+    return partition['partition'].values
+
+
+def _cluster_spectral(G, embedding, gpu_clustering, verbose, n_clusters, **params):
+    if gpu_clustering:
+        import cugraph
+        if verbose > 1:
+            logger.info("performing spectral clustering on GPU")
+        partition = cugraph.spectralBalancedCutClustering(G, n_clusters)
+        return partition['cluster'].values
+    from sklearn.cluster import SpectralClustering
+    if verbose > 1:
+        logger.info("performing spectral clustering on CPU")
+    return SpectralClustering(n_clusters=n_clusters, assign_labels='discretize',
+                              random_state=0).fit_predict(embedding)
+
+
+def _cluster_hdbscan(embedding, gpu_clustering, verbose, min_cluster_size, noise_to_cluster, **params):
+    if gpu_clustering:
+        from cuml import HDBSCAN
+        from cuml.cluster.hdbscan import all_points_membership_vectors
+        args_clust = {}
+    else:
+        from hdbscan import HDBSCAN, all_points_membership_vectors
+        args_clust = {'core_dist_n_jobs': cpu_count()}
+    if min_cluster_size < 1:
+        min_cluster_size = int(min_cluster_size * len(embedding))
+
+    if noise_to_cluster:
+        # assign noise points to their most likely cluster
+        clusterer = HDBSCAN(min_cluster_size=min_cluster_size, min_samples=None,
+                            prediction_data=True, **args_clust)
+        clusterer.fit(embedding)
+        soft_clusters = all_points_membership_vectors(clusterer)
+        if len(soft_clusters.shape) > 1:
+            cluster_labels = soft_clusters.argmax(axis=1)
+        else:
+            cluster_labels = soft_clusters
+    else:
+        clusterer = HDBSCAN(min_cluster_size=min_cluster_size, min_samples=1, **args_clust)
+        clusterer.fit(embedding)
+        cluster_labels = clusterer.labels_
+    return cluster_labels, clusterer
+
+
+def _cluster_gmm(embedding, gpu_clustering, verbose, n_clusters, use_gpu, **params):
+    from torchgmm.bayes import GaussianMixture
+    if use_gpu:
+        if verbose > 1:
+            logger.info("performing GMM clustering on GPU")
+        clusterer = GaussianMixture(n_clusters, trainer_params=dict(accelerator='gpu', devices=1))
+    else:
+        if verbose > 1:
+            logger.info("performing GMM clustering on CPU")
+        clusterer = GaussianMixture(n_clusters)
+    embedding = embedding.astype(np.float32)
+    clusterer.fit(embedding)
+    return np.array(clusterer.predict(embedding)), clusterer
+
+
+# clusterer_type: (function, clusters the knn graph, file name of results)
+_CLUSTERERS = {
+    'leiden': (_cluster_leiden, True, "leiden_resolution-{resolution}"),
+    'ecg': (_cluster_ecg, True, "ecg_min_weight-{ecg_min_weight}_ensemble_size-{ecg_ensemble_size}"),
+    'spectral': (_cluster_spectral, True, "spectral_n_clusters-{n_clusters}"),
+    'hdbscan': (_cluster_hdbscan, False, "hdbscan_min_cluster_size-{min_cluster_size}_noise_to_cluster-{noise_to_cluster}"),
+    'gmm': (_cluster_gmm, False, "gmm_n_clusters-{n_clusters}"),
+}
 
 def relabel_clusters(
     clusters: np.array,

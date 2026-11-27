@@ -9,6 +9,7 @@ import numpy as np
 import pandas as pd
 from time import time
 from copy import deepcopy
+from sklearn.base import clone
 from sklearn.utils import shuffle
 from sklearn.preprocessing import StandardScaler
 from scipy import stats
@@ -189,6 +190,9 @@ def binarize_data(data, zero, one):
     binarized = deepcopy(data)
     binarized[data == zero] = 0
     binarized[data == one] = 1
+    if set(np.unique(np.asarray(binarized)).tolist()) <= {0, 1}:
+        # categorical (object) data replaced by 0s and 1s
+        binarized = binarized.astype(int)
     return binarized
 
 
@@ -641,14 +645,43 @@ def logistic_regression(
     data : DataFrame
         Table containing predictive variables.
     y : array_like, optional
-        Response / target variable if it is not included in `data`.
+        Response / target variable if it is not included in `data`, aligned
+        with the rows of `data`.
     y_name : str, optional
         If `y` is not provided, it is used to extract the response from `data`.
     y_values : list, optional
         List of accepted conditions to extract observations
         If provided, the fist value is set to zero and the second is set to one for prediction.
     col_drop : iterable, optional
-        Columns to ignore in `data`
+        Columns to ignore in `data`, including named index levels, which are
+        turned into columns.
+    cv_train : int (default=5)
+        Number of cross-validation folds used to select the hyperparameters.
+    cv_adapt : bool (default=True)
+        If training fails (all coefficients are null), retry with one more
+        fold, up to `cv_max` folds.
+    l1_ratios_list : list or 'auto'
+        Grids of l1 ratios, as a list of ``[grid_name, l1_ratios]``, a model is
+        trained for each grid. 'auto' uses a default, a naive and an advised grid.
+    split_train_test : bool (default=True)
+        If True models are evaluated on a test set of `test_size` observations,
+        else on the training observations.
+    compare_null_model : bool (default=True)
+        If True, the performance of a model trained on a permuted response is
+        also reported, when the model performs better than chance.
+    patient_data : array_like, optional
+        Group (patient) of each observation: hyperparameters are selected and
+        models evaluated with group-aware cross-validation, so observations of
+        a patient are never both in train and test folds.
+    dir_save : Path, optional
+        Directory where coefficients, scores, predictions and figures are saved.
+    plot_coefs, plot_ROC_curve, plot_confusion_matrix : bool
+        Make the figures of coefficients, ROC curves and confusion matrices,
+        returned in ``models[grid]['figures']``, once all models are trained.
+    save_plot_coefs, save_ROC_curve, save_confusion_matrix : bool
+        Save the figures that are made in `dir_save`.
+    save_coefs, save_scores, save_preds : bool
+        Save coefficients, scores and predictions in `dir_save`.
     random_state : None or int (default=0)
         Seed of the train / test split, of the solver and of the response
         permutation of the null model. Use None for non-reproducible results.
@@ -656,9 +689,11 @@ def logistic_regression(
     Returns
     -------
     models : dict
-        Record of scikit-learn's models and their associated performance and
-        coefficients for each l1 ratios list.
-    
+        For each grid of l1 ratios, the scikit-learn model ('model'), its
+        scores ('score'), coefficients ('coef'), test predictions ('preds'),
+        best hyperparameters ('l1_ratio', 'C'), the ROC threshold maximizing
+        Youden's J ('best_roc_threshold') and figures ('figures').
+
     Example
     -------
     >>> col_drop = ['Patients', 'Spots']
@@ -668,217 +703,49 @@ def logistic_regression(
     # Elasticnet logistic regression
     # l1_ratio = 0 the penalty is an L2 penalty (Ridge)
     # l1_ratio = 1 the penalty is an L1 penalty (Lasso)
-
-    # Test either one of those combinations
     if l1_ratios_list == 'auto':
         l1_ratios_list = [
             ['default', [0.5]],
             ['naive', np.linspace(0, 1, 21)],           # naive param grid
             ['advised', [.1, .5, .7, .9, .95, .99, 1]], # advised in scikit-learn documentation
         ]
-
-    score_labels = [
-        'ROC AUC', # Receiver Operating Characteristic Area Under the Curve
-        'AP',      # Average Precision
-        'MCC',     # Matthews Correlation Coefficient
-    ]
-
-    # /!\ not related to `X = obj[aggreg_vars].values`
-    if y is None:
-        X, y = extract_X_y(data, y_name, y_values)
-
-    X = data.reset_index()
-    for col in col_drop:
-        if col in X.columns:
-            X.drop(columns=col, inplace=True)
-    # # select groups
-    X = X.drop(columns=[y_name])
+    X, y = _logreg_X_y(data, y, y_name, y_values, col_drop)
     var_idx = X.columns
+    groups = None if patient_data is None else np.asarray(patient_data)
+    fit_params = dict(cv_train=cv_train, cv_adapt=cv_adapt, cv_max=cv_max, random_state=random_state)
+    split_params = dict(split_train_test=split_train_test, test_size=test_size, random_state=random_state)
 
     start = time()
-
     models = dict()
     for l1_name, l1_ratios in l1_ratios_list:
-
-        if split_train_test:
-            # stratify train / test by response
-            X_train, X_test, y_train, y_test = train_test_split(
-                X, y, 
-                test_size=test_size, 
-                random_state=random_state, 
-                shuffle=True, 
-            )
+        if groups is not None:
+            # observations are evaluated by out-of-fold predictions
+            clf, training_succeeded, y_test, y_pred_proba = _fit_logreg_groups(
+                X, y, groups, l1_ratios, cv_train, random_state)
+            test_index = X.index
         else:
-            X_train = X
-            X_test = X
-            y_train = y
-            y_test = y
-        test_index = X_test.index
-        # Standardize data to give same weight to regularization
-        scaler = StandardScaler()
-        X_train = scaler.fit_transform(X_train)
-        X_test = scaler.transform(X_test)
-
-        if patient_data is not None:
-            cv = GroupKFold(n_splits=cv_train)
-            import sklearn
-            sklearn.set_config(enable_metadata_routing=True)
-            groups=patient_data
-
-            clf = linear_model.LogisticRegressionCV(
-                cv=cv,
-                Cs=20, 
-                penalty='elasticnet', 
-                # scoring='neg_log_loss', 
-                scoring='roc_auc', 
-                solver='saga', 
-                l1_ratios=l1_ratios,
-                max_iter=10000,
-                n_jobs=-1,  # or n_jobs-1 to leave one core available
-                random_state=random_state,
-            )
-            clf.fit(X, y, groups=groups)
-            training_succeeded = not np.all(clf.coef_ == 0)
-            sklearn.set_config(enable_metadata_routing=False)
-        else:
-            training_succeeded = False
-            cv_used = cv_train
-            while not training_succeeded and cv_used <= cv_max:
-                clf = linear_model.LogisticRegressionCV(
-                    cv=cv_used,
-                    Cs=20, 
-                    penalty='elasticnet', 
-                    # scoring='neg_log_loss', 
-                    scoring='roc_auc', 
-                    solver='saga', 
-                    l1_ratios=l1_ratios,
-                    max_iter=10000,
-                    n_jobs=-1,  # or n_jobs-1 to leave one core available
-                    random_state=random_state,
-                )
-                clf = clf.fit(X_train, y_train)
-                training_succeeded = not np.all(clf.coef_ == 0)
-                if not training_succeeded:
-                    if cv_adapt:
-                        cv_used += 1
-                        logger.warning(f"training failed, trying with cv = {cv_used}")
-                    else:
-                        logger.warning("training failed")
-                        break
-        
+            X_train, X_test, y_train, y_test, test_index = _split_scale(X, y, **split_params)
+            clf, training_succeeded = _fit_logreg_cv(X_train, y_train, l1_ratios, **fit_params)
+            if training_succeeded:
+                y_pred_proba = clf.predict_proba(X_test)[:, 1]
         models[l1_name] = {'model': clf}
 
         if training_succeeded:
-            if patient_data is not None:
-                # Predictions using group-aware CV
-                y_pred_proba = y.copy()
-                y_pred_proba.iloc[:] = 0
-                y_pred = y.copy()
-                y_pred.iloc[:] = 0
-                for train_idx, test_idx in cv.split(X, y, groups):
-                    sklearn.set_config(enable_metadata_routing=True)
-                    clf_fold = linear_model.LogisticRegressionCV(
-                        cv=cv,
-                        Cs=[clf.C_[0]],
-                        penalty="elasticnet",
-                        solver="saga",
-                        l1_ratios=l1_ratios,
-                        scoring="roc_auc",
-                        max_iter=10000,
-                        n_jobs=-1
-                    )
-
-                    clf_fold.fit(X.loc[train_idx, :], y[train_idx], groups=groups[train_idx])
-                    y_pred_proba.loc[test_idx] = clf_fold.predict_proba(X.loc[test_idx, :])[:, 1]
-                    y_pred.loc[test_idx] = clf.predict(X.loc[test_idx, :])
-                    sklearn.set_config(enable_metadata_routing=False)
-
-            else:
-                y_pred_proba = clf.predict_proba(X_test)[:, 1]
-                y_pred = clf.predict(X_test)
-
-            score = {
-                'ROC AUC': metrics.roc_auc_score(y_test, y_pred_proba),
-                'AP' : metrics.average_precision_score(y_test, y_pred_proba),
-                'MCC': metrics.matthews_corrcoef(y_test, y_pred),
-            }
-            if score['ROC AUC'] <= 0.5:
-                compare_null_model = False
-
-            # Save model coefficients and plots
-            l1_ratio = np.round(clf.l1_ratio_[0], decimals=4)
-            C = np.round(clf.C_[0], decimals=4)
-
-            coef = pd.DataFrame({'coef': clf.coef_.flatten()}, index=var_idx)
-            coef['abs coef'] = coef['coef'].abs()
-            coef = coef.sort_values(by='abs coef', ascending=False)
-            coef['% total'] = coef['abs coef'] / coef['abs coef'].sum()
-            coef['cum % total'] = coef['% total'].cumsum()
-            coef['coef OR'] = np.exp(coef['coef'])
+            evaluation = _evaluate_logreg(clf, var_idx, y_test, y_pred_proba, test_index)
+            models[l1_name].update(evaluation)
+            score, coef = evaluation['score'], evaluation['coef']
             if save_coefs:
-                coef.to_csv(dir_save / f"LogisticRegressionCV_coefficients.csv")
-        
-            fpr, tpr, roc_thresholds = metrics.roc_curve(y_test, y_pred_proba)
-            j_scores = tpr - fpr  # Youden's J = sensitivity - (1 - specificity)
-            best_roc_threshold = roc_thresholds[np.argmax(j_scores)]
-            roc_auc = metrics.auc(fpr, tpr)
-            y_pred = (y_pred_proba >= best_roc_threshold).astype(int)
-
-            preds = pd.DataFrame(data={'y_pred_proba': y_pred_proba,
-                                        'y_pred': y_pred,
-                                        'y_test': np.array(y_test)},
-                                    index=test_index)
-            models[l1_name]['preds'] = preds
-            models[l1_name]['l1_ratio'] = l1_ratio
-            models[l1_name]['C'] = C
-            models[l1_name]['best_roc_threshold'] = best_roc_threshold
+                coef.to_csv(dir_save / f"{str_prefix}logistic_regression_coefficients_grid-{l1_name}.csv")
             if save_preds:
-                preds.to_csv(dir_save / f'{str_prefix}logistic_regression_predictions_{l1_name}.csv')
-            
+                evaluation['preds'].to_csv(dir_save / f'{str_prefix}logistic_regression_predictions_{l1_name}.csv')
         else:
-            score = {
-                'ROC AUC': np.nan,
-                'AP' : np.nan,
-                'MCC': np.nan,
-            }
+            score = {'ROC AUC': np.nan, 'AP': np.nan, 'MCC': np.nan}
             coef = None
             logger.warning(f"training failed with cv <= {cv_max}")
 
-        if compare_null_model:
-            y_shuffled = shuffle(y, random_state=random_state)
-
-            if split_train_test:
-                # stratify train / test by response
-                X_train, X_test, y_train, y_test = train_test_split(
-                    X, y_shuffled, 
-                    test_size=test_size, 
-                    random_state=random_state, 
-                    shuffle=True, 
-                )
-            else:
-                X_train = X
-                X_test = X
-                y_train = y_shuffled
-                y_test = y_shuffled
-            test_index = X_test.index
-            # Standardize data to give same weight to regularization
-            scaler = StandardScaler()
-            X_train = scaler.fit_transform(X_train)
-            X_test = scaler.transform(X_test)   
-
-            clf.fit(X_train, y_train)
-
-            y_pred_proba = clf.predict_proba(X_test)[:, 1]
-            fpr, tpr, roc_thresholds = metrics.roc_curve(y_test, y_pred_proba)
-            j_scores = tpr - fpr  # Youden's J = sensitivity - (1 - specificity)
-            best_roc_threshold = roc_thresholds[np.argmax(j_scores)]
-            roc_auc = metrics.auc(fpr, tpr)
-            y_pred = (y_pred_proba >= best_roc_threshold).astype(int)
-
-            score['ROC AUC Null Model'] = roc_auc
-            score['AP Null Model'] = metrics.average_precision_score(y_test, y_pred_proba)
-            score['MCC Null Model'] = metrics.matthews_corrcoef(y_test, y_pred)
-                
+        # the null model is only informative if the model is better than chance
+        if compare_null_model and not score['ROC AUC'] <= 0.5:
+            score.update(_null_model_scores(clf, X, y, **split_params))
         models[l1_name]['score'] = score
         models[l1_name]['coef'] = coef
 
@@ -902,12 +769,148 @@ def logistic_regression(
         str_prefix=str_prefix,
     )
 
-    end = time()
-    duration = end - start
     if verbose > 0:
-        logger.info(f"Training took {duration:.3f}s")
-
+        logger.info(f"Training took {time() - start:.3f}s")
     return models
+
+
+def _logreg_X_y(data, y, y_name, y_values, col_drop):
+    """Predictive variables and response of :func:`logistic_regression`,
+    with aligned (range) indices. Named index levels become columns."""
+    if any(name is not None for name in data.index.names):
+        X = data.reset_index()
+    else:
+        X = data.reset_index(drop=True)
+    if y is None:
+        _, y = extract_X_y(X, y_name, y_values)
+        X = X.loc[y.index]
+    y = pd.Series(np.asarray(y), index=X.index, name=y_name)
+    drop = [col for col in list(col_drop or []) + [y_name] if col in X.columns]
+    X = X.drop(columns=drop).reset_index(drop=True)
+    y = y.reset_index(drop=True)
+    return X, y
+
+
+def _split_scale(X, y, split_train_test, test_size, random_state):
+    """Train / test split (or train = test) and standardization of variables,
+    to give them the same weight in the regularization."""
+    if split_train_test:
+        X_train, X_test, y_train, y_test = train_test_split(
+            X, y, test_size=test_size, random_state=random_state, shuffle=True)
+    else:
+        X_train, X_test, y_train, y_test = X, X, y, y
+    test_index = X_test.index
+    scaler = StandardScaler()
+    X_train = scaler.fit_transform(X_train)
+    X_test = scaler.transform(X_test)
+    return X_train, X_test, y_train, y_test, test_index
+
+
+def _make_logreg_cv(cv, l1_ratios, random_state, Cs=20):
+    return linear_model.LogisticRegressionCV(
+        cv=cv,
+        Cs=Cs,
+        penalty='elasticnet',
+        scoring='roc_auc',
+        solver='saga',
+        l1_ratios=l1_ratios,
+        max_iter=10000,
+        n_jobs=-1,  # or n_jobs-1 to leave one core available
+        random_state=random_state,
+    )
+
+
+def _fit_logreg_cv(X_train, y_train, l1_ratios, cv_train, cv_adapt, cv_max, random_state):
+    """Fit an elastic-net logistic regression with cross-validated
+    hyperparameters, adding folds while all coefficients are null."""
+    training_succeeded = False
+    cv_used = cv_train
+    while not training_succeeded and cv_used <= cv_max:
+        clf = _make_logreg_cv(cv_used, l1_ratios, random_state).fit(X_train, y_train)
+        training_succeeded = not np.all(clf.coef_ == 0)
+        if not training_succeeded:
+            if cv_adapt:
+                cv_used += 1
+                logger.warning(f"training failed, trying with cv = {cv_used}")
+            else:
+                logger.warning("training failed")
+                break
+    return clf, training_succeeded
+
+
+def _fit_logreg_groups(X, y, groups, l1_ratios, cv_train, random_state):
+    """Fit an elastic-net logistic regression with group-aware
+    cross-validation, and predict each observation out of fold."""
+    import sklearn
+    cv = GroupKFold(n_splits=cv_train)
+    sklearn.set_config(enable_metadata_routing=True)
+    try:
+        clf = _make_logreg_cv(cv, l1_ratios, random_state)
+        clf.fit(X, y, groups=groups)
+        training_succeeded = not np.all(clf.coef_ == 0)
+        y_pred_proba = pd.Series(0.0, index=y.index)
+        if training_succeeded:
+            for train_idx, test_idx in cv.split(X, y, groups):
+                clf_fold = _make_logreg_cv(cv, l1_ratios, None, Cs=[clf.C_[0]])
+                clf_fold.fit(X.iloc[train_idx], y.iloc[train_idx], groups=groups[train_idx])
+                y_pred_proba.iloc[test_idx] = clf_fold.predict_proba(X.iloc[test_idx])[:, 1]
+    finally:
+        sklearn.set_config(enable_metadata_routing=False)
+    return clf, training_succeeded, y, y_pred_proba
+
+
+def _best_threshold_predictions(y_test, y_pred_proba):
+    """Binary predictions at the ROC threshold maximizing Youden's J."""
+    fpr, tpr, roc_thresholds = metrics.roc_curve(y_test, y_pred_proba)
+    j_scores = tpr - fpr  # Youden's J = sensitivity - (1 - specificity)
+    best_roc_threshold = roc_thresholds[np.argmax(j_scores)]
+    y_pred = (y_pred_proba >= best_roc_threshold).astype(int)
+    return best_roc_threshold, y_pred, metrics.auc(fpr, tpr)
+
+
+def _evaluate_logreg(clf, var_idx, y_test, y_pred_proba, test_index):
+    """Scores, coefficients and test predictions of a trained model."""
+    y_pred_proba = np.asarray(y_pred_proba)
+    score = {
+        'ROC AUC': metrics.roc_auc_score(y_test, y_pred_proba),
+        'AP': metrics.average_precision_score(y_test, y_pred_proba),
+        'MCC': metrics.matthews_corrcoef(y_test, (y_pred_proba > 0.5).astype(int)),
+    }
+    coef = pd.DataFrame({'coef': clf.coef_.flatten()}, index=var_idx)
+    coef['abs coef'] = coef['coef'].abs()
+    coef = coef.sort_values(by='abs coef', ascending=False)
+    coef['% total'] = coef['abs coef'] / coef['abs coef'].sum()
+    coef['cum % total'] = coef['% total'].cumsum()
+    coef['coef OR'] = np.exp(coef['coef'])
+
+    best_roc_threshold, y_pred, _ = _best_threshold_predictions(y_test, y_pred_proba)
+    preds = pd.DataFrame(data={'y_pred_proba': y_pred_proba,
+                               'y_pred': y_pred,
+                               'y_test': np.array(y_test)},
+                         index=test_index)
+    return {
+        'score': score,
+        'coef': coef,
+        'preds': preds,
+        'l1_ratio': np.round(clf.l1_ratio_[0], decimals=4),
+        'C': np.round(clf.C_[0], decimals=4),
+        'best_roc_threshold': best_roc_threshold,
+    }
+
+
+def _null_model_scores(clf, X, y, split_train_test, test_size, random_state):
+    """Scores of a copy of `clf` trained on a permuted response."""
+    y_shuffled = pd.Series(shuffle(np.asarray(y), random_state=random_state), index=y.index)
+    X_train, X_test, y_train, y_test, _ = _split_scale(
+        X, y_shuffled, split_train_test, test_size, random_state)
+    null_clf = clone(clf).fit(X_train, y_train)
+    y_pred_proba = null_clf.predict_proba(X_test)[:, 1]
+    _, y_pred, roc_auc = _best_threshold_predictions(y_test, y_pred_proba)
+    return {
+        'ROC AUC Null Model': roc_auc,
+        'AP Null Model': metrics.average_precision_score(y_test, y_pred_proba),
+        'MCC Null Model': metrics.matthews_corrcoef(y_test, y_pred),
+    }
 
 
 def _plot_logistic_regression(models, plot_coefs, save_plot_coefs, plot_ROC_curve, save_ROC_curve,
