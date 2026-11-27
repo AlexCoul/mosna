@@ -3,12 +3,18 @@ Data preparation: transformations (CLR, log1p...), per-network node
 files, aggregation and batch correction of nodes tables.
 """
 
+from __future__ import annotations
+
 import logging
 import numpy as np
 import pandas as pd
 from pathlib import Path
 import composition_stats as cs
 from typing import List, Tuple, Union, Iterable
+
+from typing import TYPE_CHECKING
+if TYPE_CHECKING:
+    from numpy.typing import ArrayLike
 
 logger = logging.getLogger(__name__)
 
@@ -24,22 +30,25 @@ __all__ = [
 ]
 
 
-def transform_CLR(X: np.ndarray):
+def transform_CLR(X: np.ndarray) -> np.ndarray:
+    """Centered log-ratio transform of compositional data, zeros are
+    replaced by a small value."""
     X = X.copy()
     X[X == 0] = X.max() / 100000
     X_out = cs.clr(cs.closure(X))
     return X_out
 
 
-def transform_logp1(X):
+def transform_logp1(X: pd.DataFrame | np.ndarray) -> pd.DataFrame | np.ndarray:
+    """``log(X + 1)`` transform."""
     return np.log(X + 1)
 
 
 def transform_data(
-    data, 
-    groups=None,
-    use_cols=None,
-    method='clr'):
+    data: pd.DataFrame, 
+    groups: ArrayLike | None = None,
+    use_cols: list[str] | None = None,
+    method: str = 'clr') -> pd.DataFrame:
     """
     Perform data transformation
 
@@ -246,8 +255,6 @@ def aggregate_nodes(
         List of identifier IDs of network files.
     use_cols : Iterable, None
         List of columns to use if data is a DataFrame.
-    method : str
-        Data transformation method.
     add_sample_info : bool, True
         If True, add sample information to nodes data.
     
@@ -399,8 +406,6 @@ def batch_correct_nodes(
         List of identifier IDs of network files.
     use_cols : Iterable, None
         List of columns to use if data is a DataFrame.
-    method : str
-        Data transformation method.
     add_sample_info : bool, True
         If True, add sample information to nodes data.
     batch_key : str, 'patient'

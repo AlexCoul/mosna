@@ -3,6 +3,8 @@ Plotting helpers: PCA, heatmaps, distributions per group, clusters and
 niches.
 """
 
+from __future__ import annotations
+
 import logging
 import numpy as np
 import pandas as pd
@@ -17,6 +19,13 @@ from typing import Tuple, Union, Iterable
 from .niches import make_niches_composition
 from .models import find_DE_markers
 from sklearn import metrics
+
+from typing import TYPE_CHECKING
+if TYPE_CHECKING:
+    from numpy.typing import ArrayLike
+    from matplotlib.colors import Colormap
+    from matplotlib.colors import ListedColormap
+    from pathlib import Path
 
 logger = logging.getLogger(__name__)
 
@@ -35,7 +44,7 @@ __all__ = [
 ]
 
 
-def make_cluster_cmap(labels, grey_pos='end', saturated_first=True, as_mpl_cmap=False):
+def make_cluster_cmap(labels: ArrayLike, grey_pos: str = 'end', saturated_first: bool = True, as_mpl_cmap: bool = False) -> list[str] | ListedColormap:
     """
     Creates an appropriate colormap for a vector of cluster labels.
     
@@ -84,8 +93,8 @@ def make_cluster_cmap(labels, grey_pos='end', saturated_first=True, as_mpl_cmap=
     return cmap
 
 
-def plot_niches_composition(counts=None, var=None, niches=None, var_label='variable', normalize='total',
-                            figsize=None, ax=None):
+def plot_niches_composition(counts: pd.DataFrame | None = None, var: ArrayLike | None = None, niches: ArrayLike | None = None, var_label: str = 'variable', normalize: str = 'total',
+                            figsize: tuple[float, float] | None = None, ax: plt.Axes | None = None) -> plt.Axes:
     """
     Make a matrix plot of cell types composition of niches.
 
@@ -104,7 +113,7 @@ def plot_niches_composition(counts=None, var=None, niches=None, var_label='varia
     return ax
 
 
-def plot_niches_histogram(niches, ax=None, figsize=None):
+def plot_niches_histogram(niches: ArrayLike, ax: plt.Axes | None = None, figsize: tuple[float, float] | None = None) -> plt.Axes:
     """Bar plot of the number of cells per niche, returns the Axes."""
     if ax is None:
         fig, ax = plt.subplots(figsize=figsize)
@@ -133,7 +142,7 @@ def plot_pca(
     legend_opt: dict = 'auto',
     show_grid: bool = True,
     ax: plt.Axes = None,
-    ):
+    ) -> tuple[plt.Figure, plt.Axes, PCA, np.ndarray]:
     """
     Perform Principal Components Analysis and plot observations in
     reduced dimensions and variables' contributions.
@@ -269,31 +278,31 @@ def plot_pca(
 
 
 def plot_distrib_groups(
-    data, 
-    group_var, 
-    groups=None,
-    pval_data=None, 
-    pval_col='pval_corr', 
-    pval_thresh=0.05, 
-    test='Mann-Whitney',
-    max_cols=-1, 
-    n_cols=None,
-    exclude_vars=None, 
-    id_vars=None, 
-    var_name='variable', 
-    value_name='value', 
-    group_names=None,
-    multi_ind_to_col=False, 
-    scale_data=False,
-    showfliers=False,
-    figsize=(20, 6), 
-    fontsize=20, 
-    orientation=30, 
-    palette='red_green', # or Set2
-    legend_opt=None,
-    ax=None,
-    plot_type='boxplot', 
-    add_points=True,
+    data: pd.DataFrame, 
+    group_var: str, 
+    groups: Iterable | None = None,
+    pval_data: pd.DataFrame | str | None = None, 
+    pval_col: str = 'pval_corr', 
+    pval_thresh: float = 0.05, 
+    test: str = 'Mann-Whitney',
+    max_cols: int = -1, 
+    n_cols: int | None = None,
+    exclude_vars: list[str] | None = None, 
+    id_vars: list[str] | None = None, 
+    var_name: str = 'variable', 
+    value_name: str = 'value', 
+    group_names: dict | None = None,
+    multi_ind_to_col: bool = False, 
+    scale_data: bool = False,
+    showfliers: bool = False,
+    figsize: tuple[float, float] = (20, 6), 
+    fontsize: float = 20, 
+    orientation: float = 30, 
+    palette: str | list = 'red_green', # or Set2
+    legend_opt: dict | None = None,
+    ax: plt.Axes | None = None,
+    plot_type: str = 'boxplot', 
+    add_points: bool = True,
     ):
     """
     Plot the distribution of variables by groups.
@@ -413,31 +422,31 @@ def plot_distrib_groups(
 
 
 def plot_heatmap(
-    data, 
-    obs_labels=None, 
-    group_var=None, 
-    groups=None, 
-    group_names=None,
-    use_col=None, 
-    skip_cols=None, 
-    z_score=1, 
-    drop_unique=True, 
-    cmap=None, 
-    center=None, 
-    row_cluster=True, 
-    col_cluster=True,
-    palette='red_green', 
-    figsize=(10, 10), 
-    fontsize=10, 
-    colors_ratio=0.03, 
-    dendrogram_ratio=0.2, 
-    cbar_kws=None,
-    cbar_pos=(0.02, 0.8, 0.05, 0.18),
-    legend_opt=None,
-    legend_markersize=15,
-    xlabels_rotation=30, 
-    ax=None, 
-    return_data=False,
+    data: pd.DataFrame, 
+    obs_labels: str | None = None, 
+    group_var: str | None = None, 
+    groups: Iterable | None = None, 
+    group_names: dict | None = None,
+    use_col: list[str] | None = None, 
+    skip_cols: list[str] | None = None, 
+    z_score: int | None = 1, 
+    drop_unique: bool = True, 
+    cmap: str | Colormap | None = None, 
+    center: float | None = None, 
+    row_cluster: bool = True, 
+    col_cluster: bool = True,
+    palette: str | list = 'red_green', 
+    figsize: tuple[float, float] = (10, 10), 
+    fontsize: float = 10, 
+    colors_ratio: float = 0.03, 
+    dendrogram_ratio: float = 0.2, 
+    cbar_kws: dict | None = None,
+    cbar_pos: tuple[float, float, float, float] = (0.02, 0.8, 0.05, 0.18),
+    legend_opt: dict | None = None,
+    legend_markersize: float = 15,
+    xlabels_rotation: float = 30, 
+    ax: plt.Axes | None = None, 
+    return_data: bool = False,
     ):
     """
     Paameters
@@ -532,7 +541,7 @@ def plot_heatmap(
         return g
 
 
-def color_val_inf(val, thresh=0.05, col='green', col_back='white'):
+def color_val_inf(val: float, thresh: float = 0.05, col: str = 'green', col_back: str = 'white') -> str:
     """
     Takes a scalar and returns a string with
     the css property `'color: green'` for values
@@ -542,20 +551,20 @@ def color_val_inf(val, thresh=0.05, col='green', col_back='white'):
     return 'color: %s' % color
 
 
-def plot_clusters(embed_viz, 
-                  cluster_labels=None, 
-                  save_dir=None, 
-                  cluster_params=None, 
-                  extra_str='', 
-                  show_id=True,
-                  legend=True, 
-                  legend_opt=None,
-                  sort_legend=True,
-                  cluster_colors=None,
-                  aspect='equal',
-                  return_cmap=False, 
-                  figsize=(10,10),
-                  ax=None,
+def plot_clusters(embed_viz: np.ndarray, 
+                  cluster_labels: np.ndarray | None = None, 
+                  save_dir: str | Path | None = None, 
+                  cluster_params: dict | None = None, 
+                  extra_str: str = '', 
+                  show_id: bool = True,
+                  legend: bool = True, 
+                  legend_opt: dict | None = None,
+                  sort_legend: bool = True,
+                  cluster_colors: dict | ArrayLike | None = None,
+                  aspect: str = 'equal',
+                  return_cmap: bool = False, 
+                  figsize: tuple[float, float] = (10,10),
+                  ax: plt.Axes | None = None,
                   ):
     """
     Plots clustered data on its 2D projection.
@@ -636,7 +645,7 @@ def plot_clusters(embed_viz,
     return ax
 
 
-def plot_coefficients(coef, n_max=20, title=None, ax=None, figsize=None):
+def plot_coefficients(coef: pd.DataFrame, n_max: int = 20, title: str | None = None, ax: plt.Axes | None = None, figsize: tuple[float, float] | None = None) -> tuple[plt.Figure, plt.Axes]:
     """
     Bar plot of the largest coefficients of a linear model.
 
@@ -678,7 +687,7 @@ def plot_coefficients(coef, n_max=20, title=None, ax=None, figsize=None):
     return fig, ax
 
 
-def plot_roc_curve(y_true, y_score, title=None, display_nsamples=True, ax=None, figsize=(8, 8)):
+def plot_roc_curve(y_true: ArrayLike, y_score: ArrayLike, title: str | None = None, display_nsamples: bool = True, ax: plt.Axes | None = None, figsize: tuple[float, float] = (8, 8)) -> tuple[plt.Figure, plt.Axes]:
     """
     Plot the ROC curve of binary predictions.
 
@@ -716,7 +725,7 @@ def plot_roc_curve(y_true, y_score, title=None, display_nsamples=True, ax=None, 
     return fig, ax
 
 
-def plot_confusion_matrix(y_true, y_pred, threshold=None, ax=None, figsize=(4, 4)):
+def plot_confusion_matrix(y_true: ArrayLike, y_pred: ArrayLike, threshold: float | None = None, ax: plt.Axes | None = None, figsize: tuple[float, float] = (4, 4)) -> tuple[plt.Figure, plt.Axes]:
     """
     Plot the confusion matrix of binary predictions.
 

@@ -12,3 +12,6 @@ batch*
 *.DS_Store
 .venv/
 examples/_*
+
+# documentation build
+site/

@@ -4,6 +4,8 @@ reduction and clustering (CPU or RAPIDS GPU backends), and niches
 composition.
 """
 
+from __future__ import annotations
+
 import logging
 import numpy as np
 import pandas as pd
@@ -13,13 +15,14 @@ from tqdm import tqdm
 from scipy.spatial import cKDTree
 from scipy.sparse import csr_matrix
 import composition_stats as cs
-from typing import Tuple, Union, Iterable
+from typing import Any, Tuple, Union, Iterable
 from multiprocessing import cpu_count
 import tysserand as ty
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
     import anndata as ad
+    from numpy.typing import ArrayLike
 
 from ._gpu import _use_gpu_clustering
 from ._utils import to_numpy
@@ -88,10 +91,19 @@ def make_features_SCANIT(
         Nodes' attributes on which features are computed.
     coords : array_like
         Coordinates of cells.
-    pairs : array_like
-        Pairs of nodes' id that define the network's edges.
+    A : scipy.sparse.csr_matrix
+        CSR adjacency matrix of the network.
+    adata : AnnData, optional
+        AnnData object holding the data, network and coordinates, built from
+        `X`, `coords` and `A` if not provided.
     var_names : list
         Names of variables of X.
+    spatial_graph_kwargs : dict, optional
+        Arguments of ``scanit.tl.spatial_graph``.
+    spatial_representation : dict, optional
+        Arguments of ``scanit.tl.spatial_representation``.
+    return_anndata : bool
+        If True, also return the AnnData object.
 
     Returns
     -------
@@ -193,15 +205,15 @@ def aggregate_cell_types(
     file_name: str = 'cell_types.npy',
     save_data: bool = True,
     force_recompute: bool = False,
-    ):
+    ) -> np.ndarray:
     """
     Aggregate cell types in the same order of patients and samples
     IDs as for the Neighbors Aggregation Statistics method.
 
     Parameters
     ----------
-    var_aggreg : pd.DataFrame
-        Aggregated statistics of omics data for each cell's neighborhood.
+    var_aggreg_samples_info : pd.DataFrame
+        Patient and sample IDs of each cell of the aggregated statistics.
     cohort_data : pd.DataFrame
         Data from the cohort per cell, including patients and samples IDs, 
         and cell types.
@@ -259,7 +271,7 @@ def aggregate_cell_types(
     return cell_types
 
 
-def make_niches_composition(var, niches, var_label='variable', normalize='total'):
+def make_niches_composition(var: ArrayLike, niches: ArrayLike, var_label: str = 'variable', normalize: str = 'total') -> pd.DataFrame:
     """
     Make a counts matrix of cell types composition of niches.
     """
@@ -293,12 +305,12 @@ def make_niches_composition(var, niches, var_label='variable', normalize='total'
 
 
 def make_reducer_name(
-    reducer_type,
-    n_dimensions=None,
-    n_neighbors=None,
-    metric=None,
-    min_dist=None,
-    ):
+    reducer_type: str,
+    n_dimensions: int | None = None,
+    n_neighbors: int | None = None,
+    metric: str | None = None,
+    min_dist: float | None = None,
+    ) -> str:
     if reducer_type == 'umap':
         reducer_name = f"reducer-{reducer_type}_dim-{n_dimensions}_nneigh-{n_neighbors}_metric-{metric}_min_dist-{min_dist}"
     elif reducer_type == 'none':
@@ -307,19 +319,19 @@ def make_reducer_name(
 
 
 def get_reducer(
-    data, 
-    data_dir, 
-    reducer_type='umap', 
-    n_components=2, 
-    n_neighbors=15, 
-    metric='manhattan', 
-    min_dist=0.0, 
-    force_recompute=False,
-    save_reduced_coords=True, 
-    save_reducer=False,
-    return_path_coords=False, 
-    random_state=None, 
-    verbose=1,
+    data: pd.DataFrame, 
+    data_dir: str | Path, 
+    reducer_type: str = 'umap', 
+    n_components: int = 2, 
+    n_neighbors: int = 15, 
+    metric: str = 'manhattan', 
+    min_dist: float = 0.0, 
+    force_recompute: bool = False,
+    save_reduced_coords: bool = True, 
+    save_reducer: bool = False,
+    return_path_coords: bool = False, 
+    random_state: int | None = None, 
+    verbose: int = 1,
     ):
     """
     Generate or load a dimensionality reduction (DR) model and transformed (reduced) data.
@@ -334,7 +346,7 @@ def get_reducer(
         DR method, can be 'umap', for now, other ones coming soon.
     n_components : int
         Number of final dimensions.
-    n-neighbors : int
+    n_neighbors : int
         Number of closest neighbors used in various DR methods.
     metric : str
         Type of distance used, like 'manhattan', 'euclidean' or 'cosine'.
@@ -405,30 +417,30 @@ def get_reducer(
 
 
 def get_clusterer(
-        data,
-        data_dir,
-        reducer_type='umap', 
-        n_neighbors=15, 
-        metric='manhattan', 
-        min_dist=0.0,
-        clusterer_type='leiden', 
-        dim_clust=2, 
-        k_cluster=15, 
-        resolution=0.005,
-        resolution_parameter=None,
-        n_clusters=None,
-        ecg_min_weight=0.05, 
-        ecg_ensemble_size=20,
-        min_cluster_size=0.001,
-        noise_to_cluster=False,
-        flavor=None,
-        avoid_neigh_overflow=True,
-        force_recompute=False, 
-        use_gpu=True,
-        random_state=None,
-        save_net_data=True,
-        verbose=1,
-        ):
+        data: pd.DataFrame,
+        data_dir: str | Path,
+        reducer_type: str = 'umap', 
+        n_neighbors: int = 15, 
+        metric: str = 'manhattan', 
+        min_dist: float = 0.0,
+        clusterer_type: str = 'leiden', 
+        dim_clust: int = 2, 
+        k_cluster: int = 15, 
+        resolution: float = 0.005,
+        resolution_parameter: float | None = None,
+        n_clusters: int | None = None,
+        ecg_min_weight: float = 0.05, 
+        ecg_ensemble_size: int = 20,
+        min_cluster_size: float = 0.001,
+        noise_to_cluster: bool = False,
+        flavor: str | None = None,
+        avoid_neigh_overflow: bool = True,
+        force_recompute: bool = False, 
+        use_gpu: bool = True,
+        random_state: int | None = None,
+        save_net_data: bool = True,
+        verbose: int = 1,
+        ) -> tuple[np.ndarray, Path, int, Any]:
     """
     Generate or load a clustering model and cluster labels.
 
@@ -440,9 +452,7 @@ def get_clusterer(
         Directory where the DR model and transformed data are stored.
     reducer_type : str
         DR method, can be 'umap', for now, other ones coming soon.
-    n_components : int
-        Number of final dimensions.
-    n-neighbors : int
+    n_neighbors : int
         Number of closest neighbors used in various DR methods.
     metric : str
         Type of distance used.

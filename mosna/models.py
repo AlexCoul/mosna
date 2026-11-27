@@ -4,6 +4,8 @@ variables, differential markers, elastic-net logistic regression,
 stepwise regressions, XGBoost and risk ratios.
 """
 
+from __future__ import annotations
+
 import logging
 import numpy as np
 import pandas as pd
@@ -29,6 +31,10 @@ from ._utils import ignore_warnings
 
 if TYPE_CHECKING:
     import xgboost
+    from numpy.typing import ArrayLike
+    from pathlib import Path
+
+from typing import Any, Callable
 
 logger = logging.getLogger(__name__)
 
@@ -53,13 +59,13 @@ __all__ = [
 
 
 def clean_data(
-        data, 
-        method='mixed', 
-        thresh=1, 
-        cat_cols=None, 
-        modify_infs=True, 
-        axis=0, 
-        verbose=1):
+        data: pd.DataFrame, 
+        method: str = 'mixed', 
+        thresh: float = 1, 
+        cat_cols: list[str] | None = None, 
+        modify_infs: bool = True, 
+        axis: int = 0, 
+        verbose: int = 1):
     """
     Delete or impute missing or non finite data.
     During imputation, they are replaced by continuous values, not by binary values.
@@ -131,7 +137,7 @@ def clean_data(
         return data
 
 
-def make_clean_dummies(data, thresh=1, drop_first_binnary=True, verbose=1):
+def make_clean_dummies(data: pd.DataFrame, thresh: float = 1, drop_first_binnary: bool = True, verbose: int = 1) -> pd.DataFrame:
     """
     Delete missing or non finite categorical data and make dummy variables from them.
     Contrary to pandas' `get_dummy`, here nan values are not replaced by 0.
@@ -183,7 +189,7 @@ def make_clean_dummies(data, thresh=1, drop_first_binnary=True, verbose=1):
     return df_dum
 
 
-def binarize_data(data, zero, one):
+def binarize_data(data: ArrayLike, zero: Any, one: Any) -> ArrayLike:
     """
     Tranform specific values of an array, dataframe or index into 0s and 1s.
     """
@@ -196,7 +202,7 @@ def binarize_data(data, zero, one):
     return binarized
 
 
-def convert_quanti_to_categ(data, method='median'):
+def convert_quanti_to_categ(data: pd.DataFrame, method: str = 'median') -> pd.DataFrame:
     """
     Transform continuous data into categorical data.
     """
@@ -210,7 +216,7 @@ def convert_quanti_to_categ(data, method='median'):
     return categ
 
 
-def extract_X_y(data, y_name, y_values=None, col_names=None, col_exclude=None, binarize=True):
+def extract_X_y(data: pd.DataFrame, y_name: str, y_values: list | None = None, col_names: list[str] | None = None, col_exclude: list[str] | None = None, binarize: bool = True) -> tuple[pd.DataFrame, pd.Series]:
     """
     Extract data corresponding to specific values of a target variable.
     Useful to fit or train a statistical (learning) model. 
@@ -261,7 +267,7 @@ def extract_X_y(data, y_name, y_values=None, col_names=None, col_exclude=None, b
     return X, y
 
 
-def make_composed_variables(data, use_col=None, method='proportion', order=2):
+def make_composed_variables(data: pd.DataFrame, use_col: list[str] | None = None, method: str = 'proportion', order: int = 2) -> pd.DataFrame:
     """
     Create derived or composed variables from simpler ones.  
     When producing ratios of variables, ratios of identical variables and
@@ -323,20 +329,20 @@ def make_composed_variables(data, use_col=None, method='proportion', order=2):
 
 
 def find_DE_markers(
-        data, 
-        group_ref, 
-        group_tgt, 
-        group_var, 
-        markers=None, 
-        exclude_vars=None, 
-        is_independent=True,
-        patient_col=None,
-        composed_vars=False, 
-        composed_order=2, 
-        test='Mann-Whitney', 
-        fdr_method='indep', 
-        alpha=0.05,
-        ):
+        data: pd.DataFrame, 
+        group_ref: Any, 
+        group_tgt: Any, 
+        group_var: str, 
+        markers: list[str] | None = None, 
+        exclude_vars: list[str] | None = None, 
+        is_independent: bool = True,
+        patient_col: str | None = None,
+        composed_vars: bool = False, 
+        composed_order: int = 2, 
+        test: str = 'Mann-Whitney', 
+        fdr_method: str = 'indep', 
+        alpha: float = 0.05,
+        ) -> pd.DataFrame:
     
 
     if composed_vars:
@@ -448,10 +454,10 @@ def get_significant_coefficients(
     return variables
 
 
-def forward_regression(X, y,
-                       learner=sm.OLS, # sm.Logit
-                       threshold_in=0.05,
-                       verbose=False):
+def forward_regression(X: pd.DataFrame, y: ArrayLike,
+                       learner: Callable = sm.OLS, # sm.Logit
+                       threshold_in: float = 0.05,
+                       verbose: bool = False) -> list[str]:
     initial_list = []
     included = list(initial_list)
     while True:
@@ -479,10 +485,10 @@ def forward_regression(X, y,
     return included
 
 
-def backward_regression(X, y,
-                        learner=sm.OLS,
-                        threshold_out=0.05,
-                        verbose=False):
+def backward_regression(X: pd.DataFrame, y: ArrayLike,
+                        learner: Callable = sm.OLS,
+                        threshold_out: float = 0.05,
+                        verbose: bool = False) -> list[str]:
     included=list(X.columns)
     while True:
         changed=False
@@ -501,22 +507,22 @@ def backward_regression(X, y,
     return included
 
 
-def stepwise_regression(X, y=None,
-                        y_name=None,
-                        y_values=None,
-                        col_names=None,
-                        learner=sm.OLS,
-                        threshold_in=0.05,
-                        threshold_out=0.05,
-                        support=1,
-                        verbose=False,
-                        ignore_warnings=True,
-                        kwargs_model=None,
-                        kwargs_fit=None):
+def stepwise_regression(X: pd.DataFrame, y: ArrayLike | None = None,
+                        y_name: str | None = None,
+                        y_values: list | None = None,
+                        col_names: list[str] | None = None,
+                        learner: Callable = sm.OLS,
+                        threshold_in: float = 0.05,
+                        threshold_out: float = 0.05,
+                        support: int = 1,
+                        verbose: bool = False,
+                        ignore_warnings: bool = True,
+                        kwargs_model: dict | None = None,
+                        kwargs_fit: dict | None = None) -> tuple[Any, list[str]]:
     """
     Parameters
     ----------
-    suport : int
+    support : int
         Minimal "support", i.e the minimal number of
         different values (avoid only 1s, etc...)
     """
@@ -608,35 +614,35 @@ def _stepwise_selection(X, y, learner, threshold_in, threshold_out, verbose,
 
 @ignore_warnings(UndefinedMetricWarning)
 def logistic_regression(
-    data, 
-    y=None,
-    y_name=None,
-    y_values=None,
-    col_drop=None, 
-    cv_train=5, 
-    cv_adapt=True, 
-    cv_max=10, 
-    l1_ratios_list='auto', 
-    split_train_test=True,
-    test_size=0.25,
-    compare_null_model=True,
-    patient_data=None,
-    dir_save=None,
-    plot_coefs=True,
-    save_plot_coefs=False,
-    save_coefs=False,
-    save_scores=False,
-    save_preds=False,
-    plot_confusion_matrix=True,
-    save_confusion_matrix=False,
-    plot_ROC_curve=False,
-    save_ROC_curve=True,
-    display_nsamples=True,
-    str_prefix='',
-    figsize=(8, 8),
-    random_state=0,
-    verbose=1,
-    ):
+    data: pd.DataFrame, 
+    y: ArrayLike | None = None,
+    y_name: str | None = None,
+    y_values: list | None = None,
+    col_drop: Iterable[str] | None = None, 
+    cv_train: int = 5, 
+    cv_adapt: bool = True, 
+    cv_max: int = 10, 
+    l1_ratios_list: str | list = 'auto', 
+    split_train_test: bool = True,
+    test_size: float = 0.25,
+    compare_null_model: bool = True,
+    patient_data: ArrayLike | None = None,
+    dir_save: str | Path | None = None,
+    plot_coefs: bool = True,
+    save_plot_coefs: bool = False,
+    save_coefs: bool = False,
+    save_scores: bool = False,
+    save_preds: bool = False,
+    plot_confusion_matrix: bool = True,
+    save_confusion_matrix: bool = False,
+    plot_ROC_curve: bool = False,
+    save_ROC_curve: bool = True,
+    display_nsamples: bool = True,
+    str_prefix: str = '',
+    figsize: tuple[float, float] = (8, 8),
+    random_state: int | None = 0,
+    verbose: int = 1,
+    ) -> dict:
     """
     Train logistic regression models looking for the best hyperparameters
     for the ElasticNet penalization, and dislay or save results and models.
@@ -974,7 +980,7 @@ def train_XGBoost(
     pass
 
 
-def relative_risk(expo, nonexpo, alpha_risk=0.05):
+def relative_risk(expo: ArrayLike, nonexpo: ArrayLike, alpha_risk: float = 0.05) -> tuple[float, np.ndarray]:
     """
     Compute the relative risk between exposed and non exposed conditions.
     Diseases is coded as True or 1, healthy is codes as False or 0.
@@ -1010,7 +1016,7 @@ def relative_risk(expo, nonexpo, alpha_risk=0.05):
     return RR, interv
 
 
-def make_expo(control, test, filter_obs=None):
+def make_expo(control: ArrayLike, test: ArrayLike, filter_obs: ArrayLike | None = None) -> tuple[ArrayLike, ArrayLike]:
     """
     Make arrays of exposed and non-exposed samples from a control
     array defining the exposure (True or 1) and a test array defining
@@ -1032,8 +1038,8 @@ def make_expo(control, test, filter_obs=None):
     return expo, nonexpo
 
 
-def make_risk_ratio_matrix(data, y_name=None, y_values=None, rows=None, columns=None, 
-                           alpha_risk=0.5, col_filters=None):
+def make_risk_ratio_matrix(data: pd.DataFrame, y_name: str | None = None, y_values: list | None = None, rows: list[str] | None = None, columns: list[str] | None = None, 
+                           alpha_risk: float = 0.5, col_filters: dict | None = None) -> tuple[pd.DataFrame, pd.DataFrame, pd.DataFrame]:
     """
     Make the matrices of risk ratio and lower and upper bounds
     of confidence intervals.

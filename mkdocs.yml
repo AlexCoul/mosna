@@ -1,0 +1,48 @@
+site_name: mosna
+site_description: Multi-Omics Spatial Network Analysis
+repo_url: https://github.com/AlexCoul/mosna
+repo_name: AlexCoul/mosna
+
+theme:
+  name: material
+  features:
+    - navigation.sections
+    - content.code.copy
+
+nav:
+  - Home: index.md
+  - API reference:
+      - api/index.md
+      - Preprocessing: api/preprocessing.md
+      - Assortativity: api/assortativity.md
+      - NAS: api/nas.md
+      - Niches: api/niches.md
+      - Models: api/models.md
+      - Survival: api/survival.md
+      - Plotting: api/plotting.md
+      - Screening: api/screening.md
+      - Generators: api/generators.md
+
+markdown_extensions:
+  - admonition
+  - pymdownx.highlight
+  - pymdownx.superfences
+  - toc:
+      permalink: true
+
+plugins:
+  - search
+  - mkdocstrings:
+      handlers:
+        python:
+          paths: [.]
+          options:
+            docstring_style: numpy
+            show_source: false
+            show_root_heading: true
+            show_root_full_path: false
+            show_signature_annotations: true
+            separate_signature: true
+            members_order: source
+            filters: ["!^_"]
+            show_if_no_docstring: true

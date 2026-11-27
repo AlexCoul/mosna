@@ -3,6 +3,8 @@ Survival analysis: survival thresholds, survival variables and plots of
 survival curves and Cox coefficients.
 """
 
+from __future__ import annotations
+
 import numpy as np
 import pandas as pd
 import matplotlib.pyplot as plt
@@ -15,6 +17,8 @@ from ._utils import renormalize
 from .models import get_significant_coefficients
 from .plotting import make_cluster_cmap
 
+from typing import Any
+
 __all__ = [
     'surv_col_to_numpy',
     'find_best_survival_threshold',
@@ -24,7 +28,7 @@ __all__ = [
 ]
 
 
-def surv_col_to_numpy(df_surv, event_col, duration_col):
+def surv_col_to_numpy(df_surv: pd.DataFrame, event_col: str, duration_col: str) -> np.ndarray:
     y_df = df_surv[[event_col, duration_col]].copy()
     y_df.loc[:, event_col] = y_df.loc[:, event_col].astype(bool)
     records = y_df.to_records(index=False)
@@ -170,23 +174,23 @@ def plot_survival_threshold(
 
 
 def plot_survival_coeffs(
-    model, 
-    data=None, 
-    columns=None, 
-    p_thresh=None,
-    hazard_ratios=False, 
-    sort_coefficients=True,
-    colors=None, 
-    min_size=1,
-    max_size=5,
-    auto_colors=False,
-    grey_non_significant=True,
-    default_color='royalblue',
-    y_ticks_coeff=0.25,
-    ax=None, 
-    figsize=None,
+    model: Any, 
+    data: pd.DataFrame | None = None, 
+    columns: list[str] | None = None, 
+    p_thresh: float | None = None,
+    hazard_ratios: bool = False, 
+    sort_coefficients: bool = True,
+    colors: list[str] | None = None, 
+    min_size: float = 1,
+    max_size: float = 5,
+    auto_colors: bool = False,
+    grey_non_significant: bool = True,
+    default_color: str = 'royalblue',
+    y_ticks_coeff: float = 0.25,
+    ax: plt.Axes | None = None, 
+    figsize: tuple[float, float] | None = None,
     **errorbar_kwargs,
-    ):
+    ) -> plt.Axes:
     """
     Produces a visual representation of the coefficients (i.e. log hazard ratios), including their standard errors and magnitudes.
 
@@ -318,7 +322,7 @@ def plot_survival_coeffs(
     return ax
 
 
-def find_survival_variable(surv, X, reverse_response=False, return_table=True, return_model=True, model_kwargs=None, model_fit=None):
+def find_survival_variable(surv: pd.DataFrame, X: pd.DataFrame, reverse_response: bool = False, return_table: bool = True, return_model: bool = True, model_kwargs: dict | None = None, model_fit: dict | None = None):
     """
     Fit a CoxPH model for each single variable, and detect the ones
     that are statistically significant.

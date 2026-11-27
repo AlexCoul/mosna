@@ -2,9 +2,16 @@
 Toy networks with known assortativity, for tests and examples.
 """
 
+from __future__ import annotations
+
 import numpy as np
 import pandas as pd
 import tysserand as ty
+
+from typing import TYPE_CHECKING
+if TYPE_CHECKING:
+    from scipy.sparse import csr_matrix
+    import networkx as nx
 
 __all__ = [
     'make_triangonal_net',
@@ -16,7 +23,7 @@ __all__ = [
 ]
 
 
-def make_triangonal_net():
+def make_triangonal_net() -> tuple[pd.DataFrame, csr_matrix]:
     """
     Make a triangonal network.
     """
@@ -35,7 +42,7 @@ def make_triangonal_net():
     return nodes, A
 
 
-def make_trigonal_net():
+def make_trigonal_net() -> tuple[pd.DataFrame, csr_matrix]:
     """
     Make a trigonal network.
     """
@@ -57,7 +64,7 @@ def make_trigonal_net():
     return nodes, A
 
 
-def make_P_net():
+def make_P_net() -> tuple[pd.DataFrame, csr_matrix]:
     """
     Make a P-shaped network.
     """
@@ -79,7 +86,7 @@ def make_P_net():
     return nodes, A
 
 
-def make_high_assort_net():
+def make_high_assort_net() -> tuple[pd.DataFrame, csr_matrix]:
     """
     Make a highly assortative network.
     """
@@ -97,7 +104,7 @@ def make_high_assort_net():
     return nodes, A
 
 
-def make_high_disassort_net():
+def make_high_disassort_net() -> tuple[pd.DataFrame, csr_matrix]:
     """
     Make a highly dissassortative network.
     """
@@ -114,8 +121,8 @@ def make_high_disassort_net():
     return nodes, A
 
 
-def make_random_graph_2libs(nb_nodes=100, p_connect=0.1, attributes=None, multi_mod=False,
-                            random_state=None):
+def make_random_graph_2libs(nb_nodes: int = 100, p_connect: float = 0.1, attributes: list[str] | None = None, multi_mod: bool = False,
+                            random_state: int | np.random.Generator | None = None) -> tuple[pd.DataFrame, csr_matrix, nx.Graph]:
     """
     Make a random Erdos-Renyi network, both as a CSR adjacency matrix and a NetworkX graph.
 

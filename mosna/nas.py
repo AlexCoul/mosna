@@ -4,6 +4,8 @@ network and vectorized statistics of node attributes over them, and
 spatial omic features computed for one or many networks.
 """
 
+from __future__ import annotations
+
 import numpy as np
 import pandas as pd
 from pathlib import Path
@@ -19,6 +21,10 @@ from ._parallel import _call_with_kwarg, _n_parallel_workers, _parallel_map
 from .preprocessing import make_data_index
 from .niches import make_features_SCANIT
 
+from typing import TYPE_CHECKING
+if TYPE_CHECKING:
+    from numpy.typing import ArrayLike
+
 __all__ = [
     'neighbors',
     'neighbors_k_order',
@@ -32,7 +38,7 @@ __all__ = [
 
     
 
-def neighbors(A, n):
+def neighbors(A: csr_matrix, n: int) -> np.ndarray:
     """
     Return the indices of the direct neighbors of node ``n`` in a network given
     by its CSR adjacency matrix.
@@ -56,7 +62,7 @@ def neighbors(A, n):
     return A.indices[start:end][A.data[start:end] != 0]
 
 
-def neighbors_k_order(A, n, order):
+def neighbors_k_order(A: csr_matrix, n: int, order: int) -> list[np.ndarray]:
     """
     Return the neighbors of node ``n`` up to the kth order, grouped by order, in
     a network given by its CSR adjacency matrix.
@@ -103,7 +109,7 @@ def neighbors_k_order(A, n, order):
     return all_neigh
 
 
-def flatten_neighbors(all_neigh):
+def flatten_neighbors(all_neigh: list[np.ndarray]) -> np.ndarray:
     """
     Convert the list of per-order neighbor arrays from :func:`neighbors_k_order`
     into a single 1D array of node indices (including the node itself).
@@ -617,8 +623,8 @@ def _nas_gather_stats(X, Nk, specs, nan_present, max_memory_mb, out):
     return all_nan
 
 
-def make_features_NAS(X, A, order=1, var_names=None, stat_funcs='default',
-                      stat_names='default', var_sep=' ', fast=True, max_memory_mb=512):
+def make_features_NAS(X: ArrayLike, A: csr_matrix, order: int = 1, var_names: list[str] | None = None, stat_funcs: str | Callable | Iterable[str | Callable] = 'default',
+                      stat_names: str | Iterable[str] = 'default', var_sep: str = ' ', fast: bool = True, max_memory_mb: float = 512) -> pd.DataFrame:
     """
     Compute statistics on variables aggregated across the neighbors (up to a
     given order, including the node itself) of each node in a network.
@@ -1107,8 +1113,8 @@ def compute_spatial_omic_features_all_networks(
     return nas
 
 
-def aggregate_k_neighbors(X, A, order=1, var_names=None, stat_funcs='default', stat_names='default', var_sep=' ',
-                          fast=True, max_memory_mb=512):
+def aggregate_k_neighbors(X: ArrayLike, A: csr_matrix, order: int = 1, var_names: list[str] | None = None, stat_funcs: str | Callable | Iterable[str | Callable] = 'default', stat_names: str | Iterable[str] = 'default', var_sep: str = ' ',
+                          fast: bool = True, max_memory_mb: float = 512) -> pd.DataFrame:
     """
     Alias of :func:`make_features_NAS`, kept for backward compatibility. Computes
     statistics on variables aggregated across each node's neighbors (up to

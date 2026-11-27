@@ -2,6 +2,8 @@
 Screening of NAS and niches parameters against clinical outcomes.
 """
 
+from __future__ import annotations
+
 import logging
 from dataclasses import dataclass, field
 from itertools import product
@@ -70,7 +72,7 @@ def screen_nas_parameters(
     show_progress: bool = False,
     n_jobs_gridsearch: int = -1,
     verbose: int = 1,
-    ):
+    ) -> pd.DataFrame | None:
     """
     Perform grid-search for hyperparameters of the NAS pipeline.
 
@@ -473,9 +475,9 @@ def _figures_dir(dir_save_interm, cluster_dir):
     return dir_save_figures
 
 
-def plot_screened_parameters(obj, cell_pos_cols, cell_type_col, orders, dim_clusts, processed_dir,
-                             min_cluster_sizes, filter_samples=None, all_edges=None, sampling=False, var_type=None, 
-                             n_neighbors=70, downsample=False, aggreg_dir=None, load_dir=None, save_dir=None, opt_str=''):
+def plot_screened_parameters(obj: pd.DataFrame, cell_pos_cols: list[str], cell_type_col: str, orders: Iterable[int], dim_clusts: Iterable[int], processed_dir: Path,
+                             min_cluster_sizes: Iterable[float], filter_samples: Iterable[str] | None = None, all_edges: str | None = None, sampling: bool | float = False, var_type: str | None = None, 
+                             n_neighbors: int = 70, downsample: bool = False, aggreg_dir: str | Path | None = None, load_dir: str | Path | None = None, save_dir: str | Path | None = None, opt_str: str = '') -> None:
     """
     Save, for each screened NAS / HDBSCAN parameters, the histogram of
     clusters and a summary plot of each sample (spatial map of phenotypes and

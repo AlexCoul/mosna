@@ -3,6 +3,8 @@ Assortativity and mixing matrices, with randomized (permutation) nulls
 and z-scores, per sample, per batch or per group of nodes.
 """
 
+from __future__ import annotations
+
 import numpy as np
 import pandas as pd
 from pathlib import Path
@@ -12,6 +14,12 @@ import tysserand as ty
 
 from ._parallel import _call_with_kwarg, _n_parallel_workers, _parallel_map
 from .preprocessing import make_data_index
+
+from typing import Callable
+from typing import TYPE_CHECKING
+if TYPE_CHECKING:
+    from numpy.typing import ArrayLike
+    from scipy.sparse import csr_matrix
 
 __all__ = [
     'count_edges_undirected',
@@ -34,7 +42,7 @@ __all__ = [
 ]
 
 
-def count_edges_undirected(nodes, A, attributes):
+def count_edges_undirected(nodes: pd.DataFrame, A: csr_matrix, attributes: list[str]) -> np.ndarray:
     """
     Count undirected edges linking nodes with ``attributes[0]`` to nodes with
     ``attributes[1]`` in a network given by its symmetric CSR adjacency matrix.
@@ -62,7 +70,7 @@ def count_edges_undirected(nodes, A, attributes):
     return count
 
 
-def mixing_matrix_from_C(C, A, normalized=True, double_diag=True):
+def mixing_matrix_from_C(C: np.ndarray, A: csr_matrix, normalized: bool = True, double_diag: bool = True) -> np.ndarray:
     """
     Mixing matrix from a node-attribute matrix and a CSR adjacency matrix.
 
@@ -99,7 +107,7 @@ def mixing_matrix_from_C(C, A, normalized=True, double_diag=True):
     return mixmat
 
 
-def mixing_matrix(nodes, A, attributes, normalized=True, double_diag=True):
+def mixing_matrix(nodes: pd.DataFrame, A: csr_matrix, attributes: list[str], normalized: bool = True, double_diag: bool = True) -> np.ndarray:
     """Compute the mixing matrix of a network described by `nodes` and adjacency `A`.
 
     Parameters
@@ -125,7 +133,7 @@ def mixing_matrix(nodes, A, attributes, normalized=True, double_diag=True):
 
 
 # NetworkX code:
-def attribute_ac(M):
+def attribute_ac(M: np.ndarray) -> float:
     """Compute assortativity for attribute matrix M.
 
     Parameters
@@ -154,14 +162,14 @@ def attribute_ac(M):
     return float(r)
 
 
-def mixmat_to_df(mixmat, attributes):
+def mixmat_to_df(mixmat: np.ndarray, attributes: list[str]) -> pd.DataFrame:
     """
     Make a dataframe of a mixing matrix.
     """
     return pd.DataFrame(mixmat, columns=attributes, index=attributes)
 
 
-def mixmat_to_columns(mixmat):
+def mixmat_to_columns(mixmat: np.ndarray) -> list:
     """
     Flattens a mixing matrix taking only elements of the lower triangle and diagonal.
     To revert this use `series_to_mixmat`.
@@ -174,7 +182,7 @@ def mixmat_to_columns(mixmat):
     return val
 
 
-def series_to_mixmat(series, medfix=' - ', discard=' Z'):
+def series_to_mixmat(series: pd.Series, medfix: str = ' - ', discard: str = ' Z') -> pd.DataFrame:
     """
     Convert a 1D pandas series into a 2D dataframe.
     To revert this use `mixmat_to_columns`.
@@ -194,7 +202,7 @@ def series_to_mixmat(series, medfix=' - ', discard=' Z'):
     return mat
 
 
-def attributes_pairs(attributes, prefix='', medfix=' - ', suffix=''):
+def attributes_pairs(attributes: list[str], prefix: str = '', medfix: str = ' - ', suffix: str = '') -> list[str]:
     """
     Make a list of unique pairs of attributes.
     Convenient to make the names of elements of the mixing matrix 
@@ -208,12 +216,12 @@ def attributes_pairs(attributes, prefix='', medfix=' - ', suffix=''):
     return col
 
 
-def mixing_matrix_from_C_args(A, C):
+def mixing_matrix_from_C_args(A: csr_matrix, C: np.ndarray) -> np.ndarray:
     """``mixing_matrix_from_C(C, A)``, with arguments in the order of ``core_rand_mixmat``."""
     return mixing_matrix_from_C(C, A)
 
 
-def core_rand_mixmat(A, C, random_state=None):
+def core_rand_mixmat(A: csr_matrix, C: np.ndarray, random_state: int | np.random.Generator | None = None) -> np.ndarray:
     """
     Compute the mixing matrix of a network after randomizing node attributes once.
 
@@ -238,15 +246,15 @@ def core_rand_mixmat(A, C, random_state=None):
 
 
 def randomized_mixmat(
-        nodes,
-        A,
-        attributes,
-        n_shuffle=50,
-        parallel='max',
-        memory_limit='auto',
-        random_state=None,
-        verbose=1,
-        ):
+        nodes: pd.DataFrame,
+        A: csr_matrix,
+        attributes: list[str],
+        n_shuffle: int = 50,
+        parallel: bool | int | str = 'max',
+        memory_limit: str | float = 'auto',
+        random_state: int | np.random.Generator | None = None,
+        verbose: int = 1,
+        ) -> tuple[np.ndarray, np.ndarray]:
     """Randomize a network several times by shuffling the nodes' attributes, then
     compute the mixing matrix and the corresponding assortativity coefficient.
 
@@ -304,7 +312,7 @@ def randomized_mixmat(
     return mixmat_rand, assort_rand
 
 
-def zscore(mat, mat_rand, axis=0, return_stats=False):
+def zscore(mat: np.ndarray | float, mat_rand: np.ndarray, axis: int = 0, return_stats: bool = False):
     rand_mean = mat_rand.mean(axis=axis)
     rand_std = mat_rand.std(axis=axis)
     # with warnings.simplefilter("ignore", category=RuntimeWarning):
@@ -319,7 +327,7 @@ def zscore(mat, mat_rand, axis=0, return_stats=False):
 
     
 # DEPRECATED: batch computations will be performed by loading each individual network files
-def select_pairs_from_coords(coords_ids, pairs, how='inner', return_selector=False):
+def select_pairs_from_coords(coords_ids: ArrayLike, pairs: np.ndarray, how: str = 'inner', return_selector: bool = False):
     """
     Select edges related to specific nodes.
     
@@ -369,8 +377,8 @@ def select_pairs_from_coords(coords_ids, pairs, how='inner', return_selector=Fal
     return pairs_selected
 
 
-def sample_assort_mixmat(nodes, A, attributes, sample_id=None, n_shuffle=50,
-                         parallel='max', memory_limit='auto', random_state=0, verbose=1):
+def sample_assort_mixmat(nodes: pd.DataFrame, A: csr_matrix, attributes: list[str], sample_id: str | None = None, n_shuffle: int = 50,
+                         parallel: bool | int | str = 'max', memory_limit: str | float = 'auto', random_state: int | np.random.Generator | None = 0, verbose: int = 1) -> pd.DataFrame:
     """
     Compute z-scored assortativity and mixing matrix elements for the network of
     a single sample.
@@ -490,9 +498,9 @@ def _batch_group_assort_mixmat(nodes, A, group, attributes, n_shuffle, parallel,
     return group_data
 
 
-def batch_assort_mixmat(nodes, A, attributes, groups, n_shuffle=50,
-                        parallel_groups='max', parallel_shuffle=False, memory_limit='auto',
-                        save_intermediate_results=False, dir_save_interm='~', random_state=0):
+def batch_assort_mixmat(nodes: pd.DataFrame, A: csr_matrix, attributes: list[str], groups: pd.Series | ArrayLike, n_shuffle: int = 50,
+                        parallel_groups: bool | int | str = 'max', parallel_shuffle: bool | int | str = False, memory_limit: str | float = 'auto',
+                        save_intermediate_results: bool = False, dir_save_interm: str | Path = '~', random_state: int | None = 0) -> pd.DataFrame:
     """
     Compute z-scored assortativity and mixing matrix elements for all samples in
     a batch, cohort or other kind of groups.
@@ -569,22 +577,22 @@ def batch_assort_mixmat(nodes, A, attributes, groups, n_shuffle=50,
 
 
 def make_group_network_stats(
-    net_dir,
-    data_info,
-    extension,
-    read_fct,
-    id_level_1,
-    id_level_2=None,
-    attributes_col=None,
-    use_attributes=None,
-    make_onehot=False,
-    n_shuffle=50,
-    parallel_shuffle=False,
-    memory_limit='auto',
-    save_intermediate_results=False,
-    dir_save_interm=None,
-    random_state=0,
-    verbose=1):
+    net_dir: str | Path,
+    data_info: tuple,
+    extension: str,
+    read_fct: Callable,
+    id_level_1: str,
+    id_level_2: str | None = None,
+    attributes_col: str | list[str] | None = None,
+    use_attributes: list[str] | None = None,
+    make_onehot: bool = False,
+    n_shuffle: int = 50,
+    parallel_shuffle: bool | int | str = False,
+    memory_limit: str | float = 'auto',
+    save_intermediate_results: bool = False,
+    dir_save_interm: str | Path | None = None,
+    random_state: int | None = 0,
+    verbose: int = 1) -> pd.DataFrame:
     """
     Load the network of a specific sample group (a given pair of id_level_1 and
     id_level_2) and compute its mixing matrix elements and assortativity. Node
@@ -634,21 +642,21 @@ def make_group_network_stats(
 
 
 def groups_assort_mixmat(
-    net_dir, 
-    attributes_col,
-    use_attributes=None, 
-    make_onehot=False,
-    id_level_1='patient',
-    id_level_2='sample', 
-    extension='parquet',
-    data_index=None,
-    n_shuffle=50,
-    parallel_groups='max', 
-    memory_limit='auto',
-    save_intermediate_results=False, 
-    dir_save_interm=None,
-    random_state=0,
-    verbose=1):
+    net_dir: str | Path, 
+    attributes_col: str | list[str],
+    use_attributes: list[str] | None = None, 
+    make_onehot: bool = False,
+    id_level_1: str = 'patient',
+    id_level_2: str = 'sample', 
+    extension: str = 'parquet',
+    data_index: list | None = None,
+    n_shuffle: int = 50,
+    parallel_groups: bool | int | str = 'max', 
+    memory_limit: str | float = 'auto',
+    save_intermediate_results: bool = False, 
+    dir_save_interm: str | Path | None = None,
+    random_state: int | None = 0,
+    verbose: int = 1) -> pd.DataFrame:
     """
     Compute z-scored assortativity and mixing matrix elements for all
     samples in a batch, cohort or other kind of groups.
