@@ -1169,9 +1169,6 @@ complete = [
     { name = "pyarrow", version = "25.0.1", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.11'" },
     { name = "pyarrow", version = "26.0.1", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.11'" },
 ]
-distributed = [
-    { name = "distributed" },
-]
 
 [[package]]
 name = "dask-cuda"
@@ -2798,9 +2795,7 @@ dependencies = [
     { name = "anndata", version = "0.12.19", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.11'" },
     { name = "colorcet" },
     { name = "composition-stats" },
-    { name = "dask", extra = ["distributed"] },
     { name = "hdbscan" },
-    { name = "igraph" },
     { name = "joblib" },
     { name = "leidenalg" },
     { name = "lifelines", version = "0.30.0", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.11'" },
@@ -2812,6 +2807,7 @@ dependencies = [
     { name = "networkx", version = "3.7", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.12'" },
     { name = "numpy" },
     { name = "pandas" },
+    { name = "psutil" },
     { name = "pyarrow", version = "25.0.1", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.11'" },
     { name = "pyarrow", version = "26.0.1", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.11'" },
     { name = "scanorama" },
@@ -2887,12 +2883,10 @@ requires-dist = [
     { name = "cugraph-cu12", marker = "sys_platform == 'linux' and extra == 'gpu'", index = "https://pypi.nvidia.com/" },
     { name = "cuml-cu12", marker = "sys_platform == 'linux' and extra == 'gpu'", index = "https://pypi.nvidia.com/" },
     { name = "cupy-cuda12x", marker = "sys_platform == 'linux' and extra == 'gpu'" },
-    { name = "dask", extras = ["distributed"] },
     { name = "fastcluster", marker = "extra == 'extras'" },
     { name = "gudhi", marker = "extra == 'extras'" },
     { name = "gudhi", marker = "extra == 'scanit'" },
     { name = "hdbscan" },
-    { name = "igraph" },
     { name = "ipykernel", marker = "extra == 'notebooks'" },
     { name = "ipywidgets", marker = "extra == 'notebooks'" },
     { name = "joblib" },
@@ -2906,6 +2900,7 @@ requires-dist = [
     { name = "odfpy", marker = "extra == 'notebooks'" },
     { name = "openpyxl", marker = "extra == 'notebooks'" },
     { name = "pandas" },
+    { name = "psutil" },
     { name = "pyarrow" },
     { name = "scanit", marker = "extra == 'scanit'", git = "https://github.com/zcang/SCAN-IT" },
     { name = "scanorama" },

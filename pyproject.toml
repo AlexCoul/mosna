@@ -17,32 +17,34 @@ classifiers = [
     "Programming Language :: Python :: 3",
     "Operating System :: OS Independent",
 ]
-# Core = everything imported at the top level of mosna/mosna.py (CPU path).
+# Core = the whole CPU pipeline. Libraries marked "lazy" are imported inside the
+# functions using them (to keep `import mosna` and parallel workers light), but
+# are still core: survival, XGBoost, batch correction and niches clustering are
+# central features of mosna.
 dependencies = [
     "numpy",
     "pandas",
     "scipy==1.13.*",
     "matplotlib",
     "seaborn",
-    "statsmodels",
-    "scikit-learn",
-    "scikit-survival",
-    "lifelines",
-    "xgboost",
-    "anndata",
-    "pyarrow",
+    "colorcet",
     "tqdm",
     "joblib",
-    "colorcet",
-    "composition_stats",
-    "networkx",
-    "igraph",
-    "leidenalg",
-    "hdbscan",
-    "umap-learn",
-    "dask[distributed]",
-    "scanorama",
-    "torchgmm",
+    "psutil",               # available memory, caps the number of parallel workers
+    "pyarrow",              # parquet nodes files
+    "anndata",              # lazy, STAGATE / SCAN-IT features
+    "networkx",             # lazy, toy networks (generators)
+    "composition_stats",    # CLR transform
+    "statsmodels",
+    "scikit-learn",
+    "lifelines",
+    "scikit-survival",      # lazy, Cox models (survival)
+    "xgboost",              # lazy, train_XGBoost
+    "scanorama",            # lazy, batch correction
+    "umap-learn",           # lazy, niches: dimensionality reduction
+    "hdbscan",              # lazy, niches: clustering
+    "leidenalg",            # lazy, niches: clustering (pulls igraph)
+    "torchgmm",             # lazy, niches: GMM clustering (pulls torch)
     "tysserand",  # needs the CSR version, see [tool.uv.sources]
 ]
 
