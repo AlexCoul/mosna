@@ -50,7 +50,7 @@ warnings.filterwarnings("ignore", category=UndefinedMetricWarning)
 from multiprocessing import cpu_count
 from joblib import Parallel, delayed
 
-from tysserand import tysserand as ty
+import tysserand as ty
 
 if TYPE_CHECKING:
     import anndata as ad

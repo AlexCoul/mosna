@@ -247,7 +247,7 @@ def network_path(cache_dir, n_nodes):
 
 def get_network(cache_dir, n_nodes, seed=0):
     """Delaunay network of uniform random points, cached as a sparse .npz."""
-    from tysserand import tysserand as ty
+    import tysserand as ty
     path = network_path(cache_dir, n_nodes)
     if path.exists():
         return ty.load_network(path)

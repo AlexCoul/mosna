@@ -19,7 +19,7 @@ import pandas as pd
 import pytest
 from scipy.sparse import csr_matrix
 
-from tysserand import tysserand as ty
+import tysserand as ty
 from mosna import mosna as mm
 
 VAR_NAMES = ['c_id', 'c_bits', 'c_dup', 'c_const']

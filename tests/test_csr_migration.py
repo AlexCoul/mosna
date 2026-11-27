@@ -9,7 +9,7 @@ import numpy as np
 import pytest
 from scipy.sparse import csr_matrix
 
-from tysserand import tysserand as ty
+import tysserand as ty
 from mosna import mosna as mm
 
 assert hasattr(ty, "vectors_to_csr"), "local tysserand source not picked up"

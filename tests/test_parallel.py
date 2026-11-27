@@ -12,7 +12,7 @@ import pandas as pd
 import pytest
 from scipy.sparse import csr_matrix, random as sparse_random
 
-from tysserand import tysserand as ty
+import tysserand as ty
 from mosna import mosna as mm
 
 GB = 1024 ** 3
@@ -216,6 +216,15 @@ def test_import_does_not_load_heavy_libraries(tmp_path):
         print([m for m in {heavy!r} if m in sys.modules])
         """), cwd=tmp_path)
     assert out.strip() == '[]'
+
+
+def test_import_does_not_use_deprecated_tysserand_module(tmp_path):
+    out = run_python(textwrap.dedent("""
+        import sys
+        from mosna import mosna
+        print('tysserand.tysserand' in sys.modules)
+        """), cwd=tmp_path)
+    assert out.strip() == 'False'
 
 
 def test_workers_do_not_reexecute_unguarded_script(networks_dir, tmp_path):
