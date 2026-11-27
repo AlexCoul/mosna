@@ -16,6 +16,7 @@ from typing import Tuple, Union, Iterable
 
 from .niches import make_niches_composition
 from .models import find_DE_markers
+from sklearn import metrics
 
 logger = logging.getLogger(__name__)
 
@@ -28,6 +29,9 @@ __all__ = [
     'plot_heatmap',
     'color_val_inf',
     'plot_clusters',
+    'plot_coefficients',
+    'plot_roc_curve',
+    'plot_confusion_matrix',
 ]
 
 
@@ -80,20 +84,28 @@ def make_cluster_cmap(labels, grey_pos='end', saturated_first=True, as_mpl_cmap=
     return cmap
 
 
-def plot_niches_composition(counts=None, var=None, niches=None, var_label='variable', normalize='total', figsize=None):
+def plot_niches_composition(counts=None, var=None, niches=None, var_label='variable', normalize='total',
+                            figsize=None, ax=None):
     """
     Make a matrix plot of cell types composition of niches.
+
+    Returns
+    -------
+    ax : matplotlib Axes
+        Axes of the heatmap, drawn on `ax` if provided, else on a new figure.
     """
     if counts is None:
-        counts = make_niches_composition(var, niches, var_label='variable', normalize=normalize)
-    
-    plt.figure(figsize=figsize)
-    fig = sns.heatmap(counts, linewidths=.5, cmap=sns.color_palette("Blues", as_cmap=True),
-                      xticklabels=True, yticklabels=True)
-    return fig
+        counts = make_niches_composition(var, niches, var_label=var_label, normalize=normalize)
+
+    if ax is None:
+        _, ax = plt.subplots(figsize=figsize)
+    ax = sns.heatmap(counts, linewidths=.5, cmap=sns.color_palette("Blues", as_cmap=True),
+                     xticklabels=True, yticklabels=True, ax=ax)
+    return ax
 
 
 def plot_niches_histogram(niches, ax=None, figsize=None):
+    """Bar plot of the number of cells per niche, returns the Axes."""
     if ax is None:
         fig, ax = plt.subplots(figsize=figsize)
     niche_id, niche_count = np.unique(niches, return_counts=True)
@@ -120,6 +132,7 @@ def plot_pca(
     legend: bool = True,
     legend_opt: dict = 'auto',
     show_grid: bool = True,
+    ax: plt.Axes = None,
     ):
     """
     Perform Principal Components Analysis and plot observations in
@@ -161,6 +174,15 @@ def plot_pca(
         If 'auto', sets the legend on the right of the axis.
     show_grid : bool = True
         If True, display a grid.
+    ax : plt.Axes = None
+        Existing axes to draw on, else a new figure is made.
+
+    Returns
+    -------
+    fig, ax : matplotlib Figure and Axes
+    pca : PCA model
+    x_reduced : np.ndarray
+        Reduced coordinates of observations.
     """
 
     if group_var is not None:
@@ -215,36 +237,34 @@ def plot_pca(
         if group_colors is None:
             group_colors = 'royalblue'
             
-    fig, ax = plt.subplots(figsize=figsize)
+    if ax is None:
+        fig, ax = plt.subplots(figsize=figsize)
+    else:
+        fig = ax.get_figure()
     if groups is not None:
         for group_id in np.unique(groups):
             select = groups == group_id
-            plt.scatter(score[select, 0]*scalex, score[select, 1]*scaley, 
-                        c=groups_color_mapper[group_id], marker='.',
-                        label=group_id);
+            ax.scatter(score[select, 0]*scalex, score[select, 1]*scaley,
+                       c=groups_color_mapper[group_id], marker='.',
+                       label=group_id)
         if legend:
             if legend_opt is None:
-                plt.legend()
+                ax.legend()
             else:
                 if legend_opt == 'auto':
                     legend_opt = {'loc': 'center left', 'bbox_to_anchor': (1.05, 0.5)}
-                plt.legend(**legend_opt)
+                ax.legend(**legend_opt)
     else:
-        plt.scatter(score[:, 0]*scalex, embed_scoreviz[:, 1]*scaley, c=label_colors, marker='.');
+        ax.scatter(score[:, 0]*scalex, score[:, 1]*scaley, c=group_colors, marker='.')
 
     if show_var_names:
         for i in range(n_var):
-            plt.arrow(0, 0, coeff[i,0], coeff[i,1], color='r', alpha=0.5)
-            if use_cols is None:
-                plt.text(coeff[i,0]* 1.15, coeff[i,1] * 1.15, "Var"+str(i+1), color = 'g', ha = 'center', va = 'center')
-            else:
-                    plt.text(coeff[i,0]* 1.15, coeff[i,1] * 1.15, use_cols[i], color = 'g', ha = 'center', va = 'center')
-    # plt.xlim(-1,1)
-    # plt.ylim(-1,1)
-    plt.xlabel(f"PC1 ({explained_var[0]:.1f}%)")
-    plt.ylabel(f"PC2 ({explained_var[1]:.1f}%)")
+            ax.arrow(0, 0, coeff[i,0], coeff[i,1], color='r', alpha=0.5)
+            ax.text(coeff[i,0]* 1.15, coeff[i,1] * 1.15, use_cols[i], color = 'g', ha = 'center', va = 'center')
+    ax.set_xlabel(f"PC1 ({explained_var[0]:.1f}%)")
+    ax.set_ylabel(f"PC2 ({explained_var[1]:.1f}%)")
     if show_grid:
-        plt.grid()
+        ax.grid()
     return fig, ax, pca, x_reduced
 
 
@@ -348,6 +368,7 @@ def plot_distrib_groups(
         fig, ax = plt.subplots(figsize=figsize)
     else:
         ax_none = False
+        fig = ax.get_figure()
     if len(groups) == 2:
         split = True
     else:
@@ -367,10 +388,12 @@ def plot_distrib_groups(
         sns.violinplot(x=var_name, y=value_name, hue=group_var, 
                        data=long, palette=palette, split=split, ax=ax);
     if add_points:
-        sns.stripplot(long, x=var_name, y=value_name, hue=group_var, 
-                      dodge=True, size=4, palette='dark:.3', legend=None);
-    plt.xticks(rotation=orientation, ha='right', fontsize=fontsize);
-    plt.yticks(fontsize=fontsize);
+        sns.stripplot(long, x=var_name, y=value_name, hue=group_var,
+                      dodge=True, size=4, palette='dark:.3', legend=None, ax=ax)
+    ax.tick_params(axis='x', labelrotation=orientation, labelsize=fontsize)
+    for label in ax.get_xticklabels():
+        label.set_horizontalalignment('right')
+    ax.tick_params(axis='y', labelsize=fontsize)
     if group_names is not None:
         handles, previous_labels = ax.get_legend_handles_labels()
         try:
@@ -573,13 +596,13 @@ def plot_clusters(embed_viz,
     if cluster_labels is not None:
         for clust_id in uniq_clusters:
             select = cluster_labels == clust_id
-            plt.scatter(embed_viz[select, 0], embed_viz[select, 1], 
-                        c=cluster_colors[clust_id], marker='.',
-                        label=clust_id);
+            ax.scatter(embed_viz[select, 0], embed_viz[select, 1],
+                       c=cluster_colors[clust_id], marker='.',
+                       label=clust_id)
         if legend:
             if legend_opt is None:
                 legend_opt = {}
-            plt.legend(**legend_opt)
+            ax.legend(**legend_opt)
             if sort_legend:
                 # reorder legend labels
                 handles, labels = ax.get_legend_handles_labels()
@@ -588,8 +611,8 @@ def plot_clusters(embed_viz,
                 labels, handles = zip(*sorted(zip(labels, handles), key=lambda t: t[0]))
                 ax.legend(handles, labels, **legend_opt)
     else:
-        plt.scatter(embed_viz[:, 0], embed_viz[:, 1], c=cluster_colors, marker='.');
-    plt.axis('off')
+        ax.scatter(embed_viz[:, 0], embed_viz[:, 1], c=cluster_colors, marker='.')
+    ax.axis('off')
     if aspect == 'equal':
         ax.set_aspect('equal')
 
@@ -598,7 +621,7 @@ def plot_clusters(embed_viz,
             clust_targ = cluster_labels == clust_id
             x_mean = embed_viz[clust_targ, 0].mean()
             y_mean = embed_viz[clust_targ, 1].mean()
-            plt.text(x_mean, y_mean, str(clust_id))
+            ax.text(x_mean, y_mean, str(clust_id))
 
     if save_dir is not None:
         if cluster_params is None:
@@ -606,8 +629,124 @@ def plot_clusters(embed_viz,
         else:
             str_params = '_' + '_'.join([str(key) + '-' + str(val) for key, val in cluster_params.items()])
         figname =  f'cluster_labels{str_params}{extra_str}.png'
-        plt.savefig(save_dir / figname, dpi=150)
+        ax.get_figure().savefig(save_dir / figname, dpi=150)
 
     if return_cmap:
         return ax, cluster_colors
     return ax
+
+
+def plot_coefficients(coef, n_max=20, title=None, ax=None, figsize=None):
+    """
+    Bar plot of the largest coefficients of a linear model.
+
+    Parameters
+    ----------
+    coef : pd.DataFrame
+        Coefficients in a 'coef' column, indexed by variable, sorted by
+        decreasing importance (like ``logistic_regression(...)[grid]['coef']``).
+    n_max : int (default=20)
+        Maximum number of coefficients displayed.
+    title : str, optional
+        Title of the plot.
+    ax : plt.Axes, optional
+        Existing axes to draw on, else a new figure is made.
+    figsize : tuple, optional
+        Size of the new figure, by default its width scales with the number
+        of coefficients.
+
+    Returns
+    -------
+    fig, ax : matplotlib Figure and Axes
+    """
+    nb_coef_plot = min(n_max, coef.shape[0])
+    labels = coef.index[:nb_coef_plot]
+    if ax is None:
+        if figsize is None:
+            figsize = (max(nb_coef_plot, 4), 6)
+        fig, ax = plt.subplots(figsize=figsize)
+    else:
+        fig = ax.get_figure()
+    coef.loc[labels, 'coef'].to_frame().plot.bar(ax=ax, color='#a6a6a6', legend=False)
+    ax.hlines(y=0, xmin=0, xmax=nb_coef_plot-1, colors='gray', linestyles='dashed')
+    ax.set_xticks(np.arange(nb_coef_plot))
+    ax.set_xticklabels(labels, rotation=45, ha='right')
+    ax.set_xlabel('variables')
+    ax.set_ylabel('coef')
+    if title is not None:
+        ax.set_title(title)
+    return fig, ax
+
+
+def plot_roc_curve(y_true, y_score, title=None, display_nsamples=True, ax=None, figsize=(8, 8)):
+    """
+    Plot the ROC curve of binary predictions.
+
+    Parameters
+    ----------
+    y_true : array_like
+        True binary labels.
+    y_score : array_like
+        Predicted probabilities of the positive class.
+    title : str, optional
+        Title of the plot.
+    display_nsamples : bool (default=True)
+        If True, the number of observations is displayed in the legend.
+    ax : plt.Axes, optional
+        Existing axes to draw on, else a new figure is made.
+
+    Returns
+    -------
+    fig, ax : matplotlib Figure and Axes
+    """
+    fpr, tpr, _ = metrics.roc_curve(y_true, y_score)
+    roc_auc = metrics.auc(fpr, tpr)
+    if ax is None:
+        fig, ax = plt.subplots(figsize=figsize)
+    else:
+        fig = ax.get_figure()
+    add_str = f"\n(n_test_samples={len(y_true)})" if display_nsamples else ''
+    ax.plot(fpr, tpr, color='blue', label=f'ROC curve (area = {roc_auc:.3f}){add_str}')
+    ax.plot([0, 1], [0, 1], color='gray', linestyle='--')
+    ax.legend(loc='best')
+    ax.set_xlabel('False Positive Rate')
+    ax.set_ylabel('True Positive Rate')
+    if title is not None:
+        ax.set_title(title)
+    return fig, ax
+
+
+def plot_confusion_matrix(y_true, y_pred, threshold=None, ax=None, figsize=(4, 4)):
+    """
+    Plot the confusion matrix of binary predictions.
+
+    Parameters
+    ----------
+    y_true : array_like
+        True binary labels.
+    y_pred : array_like
+        Predicted binary labels.
+    threshold : float, optional
+        Probability threshold used to make `y_pred`, displayed in the title.
+    ax : plt.Axes, optional
+        Existing axes to draw on, else a new figure is made.
+
+    Returns
+    -------
+    fig, ax : matplotlib Figure and Axes
+    """
+    cm = metrics.confusion_matrix(y_true, y_pred, labels=[0, 1])
+    if ax is None:
+        fig, ax = plt.subplots(figsize=figsize)
+    else:
+        fig = ax.get_figure()
+    sns.heatmap(cm, annot=True, fmt='d', cmap='Blues',
+                xticklabels=['Pred 0', 'Pred 1'],
+                yticklabels=['True 0', 'True 1'], ax=ax)
+    ax.set_xlabel('Predicted')
+    ax.set_ylabel('Actual')
+    if threshold is None:
+        ax.set_title('Confusion Matrix')
+    else:
+        ax.set_title(f'Confusion Matrix (Threshold = {threshold:.2f})')
+    return fig, ax

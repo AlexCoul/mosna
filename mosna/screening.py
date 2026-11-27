@@ -96,6 +96,11 @@ def screen_nas_parameters(
         Set to False to model data, not to predict from it.
     min_score_plot: float = 0.85
         Minimum value of ROC AUC to plot heatmaps.
+    plot_heatmap, plot_alphas, plot_best_model_coefs : bool
+        Plot the niches composition heatmaps of the best binary models, the
+        concordance index vs alpha and the coefficients of the best survival
+        models. Figures are not displayed, they are saved in a sub-directory
+        of `dir_save_interm` named after the clustering parameters, then closed.
     """
 
     assert pred_type in ('binary', 'survival'), "`pred_type` must be 'binary' or 'survival'"
@@ -322,12 +327,7 @@ def screen_nas_parameters(
                                                     
                                                     if score_roc_auc >= min_score_plot:
                                                         if plot_heatmap:
-                                                            # make folder to save figures
-                                                            path_parts = cluster_dir.parts[-2:]
-                                                            dir_save_figures = dir_save_interm
-                                                            for part in path_parts:
-                                                                dir_save_figures = dir_save_figures / part
-                                                            dir_save_figures.mkdir(parents=True, exist_ok=True)
+                                                            dir_save_figures = _figures_dir(dir_save_interm, cluster_dir)
 
                                                             try:
                                                                 g, d = plot_heatmap(
@@ -342,8 +342,8 @@ def screen_nas_parameters(
                                                                     return_data=True,
                                                                     )
                                                                 figname = f"biclustering_{str_params}_roc_auc-{score_roc_auc:.3f}.jpg"
-                                                                plt.savefig(dir_save_figures / figname, dpi=150)
-                                                                plt.show()
+                                                                g.savefig(dir_save_figures / figname, dpi=150)
+                                                                plt.close(g.figure)
 
                                                                 g, d = plot_heatmap(
                                                                     df_surv[exo_vars + [group_col]].reset_index(), 
@@ -357,8 +357,8 @@ def screen_nas_parameters(
                                                                     return_data=True,
                                                                     )
                                                                 figname = f"biclustering_{str_params}_roc_auc-{score_roc_auc:.3f}_col_zscored.jpg"
-                                                                plt.savefig(dir_save_figures / figname, dpi=150)
-                                                                plt.show()
+                                                                g.savefig(dir_save_figures / figname, dpi=150)
+                                                                plt.close(g.figure)
                                                             except:
                                                                 pass
 
@@ -435,13 +435,19 @@ def screen_nas_parameters(
                                                             ax.axvline(gcv.best_params_["coxnetsurvivalanalysis__alphas"][0], c="C1")
                                                             ax.axhline(0.5, color="grey", linestyle="--")
                                                             ax.grid(True)
+                                                            fig.savefig(_figures_dir(dir_save_interm, cluster_dir) / f"alphas_{str_params}.jpg",
+                                                                        bbox_inches='tight', facecolor='white', dpi=150)
+                                                            plt.close(fig)
 
                                                         if plot_best_model_coefs:
-                                                            _, ax = plt.subplots(figsize=(6, 8))
+                                                            fig, ax = plt.subplots(figsize=(6, 8))
                                                             non_zero_coefs.loc[coef_order].plot.barh(ax=ax, legend=False)
                                                             ax.set_xlabel("coefficient")
                                                             ax.set_title(f'l1_ratio: {l1_ratio}  alpha: {alpha:.3g}  score: {score_cic:.3g}')
                                                             ax.grid(True)
+                                                            fig.savefig(_figures_dir(dir_save_interm, cluster_dir) / f"coefficients_{str_params}.jpg",
+                                                                        bbox_inches='tight', facecolor='white', dpi=150)
+                                                            plt.close(fig)
                                             
                                             new_model = [dim_clust, n_neighbors, metric, clusterer_type, k_cluster, 
                                                          clust_size_param, n_clusters, normalize, l1_ratio, alpha]
@@ -461,11 +467,22 @@ def screen_nas_parameters(
     return all_models
 
 
+def _figures_dir(dir_save_interm, cluster_dir):
+    """Directory of the figures of a screened clustering, made if needed."""
+    dir_save_figures = Path(dir_save_interm).joinpath(*Path(cluster_dir).parts[-2:])
+    dir_save_figures.mkdir(parents=True, exist_ok=True)
+    return dir_save_figures
+
+
 def plot_screened_parameters(obj, cell_pos_cols, cell_type_col, orders, dim_clusts, processed_dir,
                              min_cluster_sizes, filter_samples=None, all_edges=None, sampling=False, var_type=None, 
                              n_neighbors=70, downsample=False, aggreg_dir=None, load_dir=None, save_dir=None, opt_str=''):
     """
-    
+    Save, for each screened NAS / HDBSCAN parameters, the histogram of
+    clusters and a summary plot of each sample (spatial map of phenotypes and
+    of detected areas, UMAP projections). Figures are saved in `save_dir`
+    and closed, not displayed.
+
     Example
     -------
     >>> processed_dir = Path('../data/processed/CODEX_CTCL')
@@ -510,14 +527,13 @@ def plot_screened_parameters(obj, cell_pos_cols, cell_type_col, orders, dim_clus
                 labels_hdbs = np.loadtxt(str(load_dir / title) + '.csv', delimiter=',')
 
                 # Histogram of classes
-                fig = plt.figure()
+                fig, ax = plt.subplots()
                 class_id, class_count = np.unique(labels_hdbs, return_counts=True)
-                plt.bar(class_id, class_count, width=0.8);
-                plt.title('Clusters histogram');
+                ax.bar(class_id, class_count, width=0.8)
+                ax.set_title('Clusters histogram')
                 title = f"Clusters histogram - on {var_type} - order {order} - dim_clust {dim_clust} - min_cluster_size {min_cluster_size}"
-                plt.savefig(str(save_dir / title) + '.png', bbox_inches='tight', facecolor='white')
-                plt.show(block=False)
-                plt.close()   
+                fig.savefig(str(save_dir / title) + '.png', bbox_inches='tight', facecolor='white')
+                plt.close(fig)
                 
                 # make a cohort-wide cmap
                 hdbs_cmap = cc.palette["glasbey_category10"]
@@ -582,5 +598,4 @@ def plot_screened_parameters(obj, cell_pos_cols, cell_type_col, orders, dim_clus
                             fig.suptitle(suptitle, fontsize=18)
 
                             fig.savefig(save_dir / suptitle, bbox_inches='tight', facecolor='white', dpi=200)
-                            plt.show(block=False)
-                            plt.close()
+                            plt.close(fig)

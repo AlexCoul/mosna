@@ -219,9 +219,8 @@ def plot_survival_coeffs(
         the matplotlib axis that be edited.
 
     """
-    from matplotlib import pyplot as plt
-
-    if ax is None:
+    new_fig = ax is None
+    if new_fig:
         fig, ax = plt.subplots(figsize=figsize)
 
     errorbar_kwargs.setdefault("c", "k")
@@ -312,8 +311,9 @@ def plot_survival_coeffs(
 
     ax.set_yticks(yaxis_locations);
     ax.set_yticklabels(tick_labels);
-    fig = ax.get_figure()
-    fig.set_size_inches([6.4, y_ticks_coeff * len(columns)])
+    if new_fig and figsize is None:
+        # figure height scales with the number of coefficients
+        ax.get_figure().set_size_inches([6.4, y_ticks_coeff * len(columns)])
 
     return ax
 

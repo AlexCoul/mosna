@@ -7,8 +7,6 @@ stepwise regressions, XGBoost and risk ratios.
 import logging
 import numpy as np
 import pandas as pd
-import matplotlib.pyplot as plt
-import seaborn as sns
 from time import time
 from copy import deepcopy
 from sklearn.utils import shuffle
@@ -22,7 +20,6 @@ import statsmodels.api as sm
 import warnings
 from sklearn.impute import KNNImputer
 from sklearn import linear_model, metrics
-from sklearn.metrics import confusion_matrix
 from sklearn.exceptions import UndefinedMetricWarning
 from sklearn.model_selection import train_test_split, GroupKFold
 from typing import Iterable, TYPE_CHECKING
@@ -818,7 +815,6 @@ def logistic_regression(
             coef['% total'] = coef['abs coef'] / coef['abs coef'].sum()
             coef['cum % total'] = coef['% total'].cumsum()
             coef['coef OR'] = np.exp(coef['coef'])
-            nb_coef = coef.shape[0]
             if save_coefs:
                 coef.to_csv(dir_save / f"LogisticRegressionCV_coefficients.csv")
         
@@ -839,66 +835,6 @@ def logistic_regression(
             if save_preds:
                 preds.to_csv(dir_save / f'{str_prefix}logistic_regression_predictions_{l1_name}.csv')
             
-            if plot_coefs:
-                nb_coef_plot = min(20, nb_coef)
-                labels = coef.index[:nb_coef_plot]
-
-                fig, ax = plt.subplots(figsize=(nb_coef_plot, 6))
-                ax = coef.loc[labels, 'coef'].to_frame().plot.bar(ax=ax, color='#a6a6a6')
-                ax.hlines(y=0, xmin=0, xmax=nb_coef_plot-1, colors='gray', linestyles='dashed')
-                ticks_pos = np.linspace(start=0, stop=nb_coef_plot-1, num=nb_coef_plot)
-                # ticks_label = np.round(ticks_label, decimals=2)
-                ax.set_xticks(ticks_pos);
-                # ax.set_xticklabels(ticks_label)
-                ax.set_xticklabels(labels, rotation=45, ha='right');
-                ax.set_xlabel('variables')
-                ax.set_ylabel('coef')
-                ax.set_title(f" l1_ratio {l1_ratio}, C {C}, AUC {score['ROC AUC']:.3f}")
-                if save_plot_coefs:
-                    fig.savefig(
-                        dir_save / f"{str_prefix}logistic_regression_coefficients_grid-{l1_name}.jpg", 
-                        bbox_inches='tight', 
-                        facecolor='white', 
-                        dpi=150,
-                        )
-
-            if plot_ROC_curve:
-                fig_roc, ax_roc = plt.subplots(figsize=figsize)
-                if display_nsamples:
-                    add_str = f"\n(n_test_samples={len(y_test)})"
-                else:
-                    add_str = ''
-                ax_roc.plot(fpr, tpr, color='blue', label=f'ROC curve (area = {roc_auc:.3f}){add_str}')
-                ax_roc.plot([0, 1], [0, 1], color='gray', linestyle='--')
-                ax_roc.legend(loc='best')
-                ax_roc.set_xlabel('False Positive Rate')
-                ax_roc.set_ylabel('True Positive Rate')
-                ax_roc.set_title(f"ROC curve for {l1_name}")
-                if save_ROC_curve:
-                    fig_roc.savefig(
-                        dir_save / f"{str_prefix}logistic_regression_ROC_curve_grid-{l1_name}.jpg", 
-                        bbox_inches='tight', 
-                        facecolor='white', 
-                        dpi=150,
-                        )
-            
-            if plot_confusion_matrix:
-                cm = confusion_matrix(y_test, y_pred)
-
-                fig_cm, ax_cm = plt.subplots(figsize=(4, 4))
-                sns.heatmap(cm, annot=True, fmt='d', cmap='Blues',
-                            xticklabels=['Pred 0', 'Pred 1'],
-                            yticklabels=['True 0', 'True 1'])
-                plt.xlabel('Predicted')
-                plt.ylabel('Actual')
-                plt.title(f'Confusion Matrix (Threshold = {best_roc_threshold:.2f})')
-                if save_confusion_matrix:
-                    fig_cm.savefig(
-                        dir_save / f"{str_prefix}logistic_regression_confusion_matrix_grid-{l1_name}.jpg", 
-                        bbox_inches='tight', 
-                        facecolor='white', 
-                        dpi=150,
-                        )
         else:
             score = {
                 'ROC AUC': np.nan,
@@ -950,12 +886,65 @@ def logistic_regression(
             scores = pd.DataFrame.from_dict(score, orient='index')
             scores.to_csv(dir_save / f'{str_prefix}logistic_regression_scores_grid-{l1_name}.csv')
 
+    # plots are made once all models are trained, they are stored in
+    # models[l1_name]['figures'] and saved if requested
+    _plot_logistic_regression(
+        models,
+        plot_coefs=plot_coefs,
+        save_plot_coefs=save_plot_coefs,
+        plot_ROC_curve=plot_ROC_curve,
+        save_ROC_curve=save_ROC_curve,
+        plot_confusion_matrix=plot_confusion_matrix,
+        save_confusion_matrix=save_confusion_matrix,
+        display_nsamples=display_nsamples,
+        figsize=figsize,
+        dir_save=dir_save,
+        str_prefix=str_prefix,
+    )
+
     end = time()
     duration = end - start
     if verbose > 0:
         logger.info(f"Training took {duration:.3f}s")
 
     return models
+
+
+def _plot_logistic_regression(models, plot_coefs, save_plot_coefs, plot_ROC_curve, save_ROC_curve,
+                              plot_confusion_matrix, save_confusion_matrix, display_nsamples,
+                              figsize, dir_save, str_prefix):
+    """Plots (and saves) coefficients, ROC curves and confusion matrices of
+    the models trained by :func:`logistic_regression`."""
+    from .plotting import (plot_coefficients, plot_roc_curve,
+                           plot_confusion_matrix as plot_cm)
+
+    def save(fig, name, l1_name):
+        fig.savefig(dir_save / f"{str_prefix}logistic_regression_{name}_grid-{l1_name}.jpg",
+                    bbox_inches='tight', facecolor='white', dpi=150)
+
+    for l1_name, model in models.items():
+        if 'preds' not in model:
+            # training failed
+            continue
+        preds = model['preds']
+        figures = {}
+        if plot_coefs:
+            title = f" l1_ratio {model['l1_ratio']}, C {model['C']}, AUC {model['score']['ROC AUC']:.3f}"
+            figures['coefficients'], _ = plot_coefficients(model['coef'], title=title)
+            if save_plot_coefs:
+                save(figures['coefficients'], 'coefficients', l1_name)
+        if plot_ROC_curve:
+            figures['ROC_curve'], _ = plot_roc_curve(
+                preds['y_test'], preds['y_pred_proba'], title=f"ROC curve for {l1_name}",
+                display_nsamples=display_nsamples, figsize=figsize)
+            if save_ROC_curve:
+                save(figures['ROC_curve'], 'ROC_curve', l1_name)
+        if plot_confusion_matrix:
+            figures['confusion_matrix'], _ = plot_cm(
+                preds['y_test'], preds['y_pred'], threshold=model['best_roc_threshold'])
+            if save_confusion_matrix:
+                save(figures['confusion_matrix'], 'confusion_matrix', l1_name)
+        model['figures'] = figures
 
 
 def train_XGBoost(
