@@ -1,0 +1,39 @@
+cff-version: 1.2.0
+message: "If you use mosna, please cite the article below."
+title: mosna
+abstract: Multi-Omics Spatial Network Analysis.
+type: software
+authors:
+  - family-names: Coullomb
+    given-names: Alexis
+version: 1.0.0
+date-released: "2026-11-27"
+license: GPL-3.0-or-later
+repository-code: "https://github.com/AlexCoul/mosna"
+url: "https://mosna.readthedocs.io"
+keywords:
+  - spatial networks
+  - spatial omics
+  - cells
+  - transcriptomics
+  - proteomics
+preferred-citation:
+  type: article
+  title: "mosna Reveals Different Types of Cellular Interactions Predictive of Response to Immunotherapies and Survival in Cancer"
+  authors:
+    - family-names: Coullomb
+      given-names: Alexis
+    - family-names: Foulon
+      given-names: Colas
+    - family-names: van Haastrecht
+      given-names: Bram
+    - family-names: Monsarrat
+      given-names: Paul
+    - family-names: Pancaldi
+      given-names: Vera
+  journal: Molecular & Cellular Proteomics
+  volume: 25
+  issue: 5
+  start: 101536
+  year: 2026
+  doi: 10.1016/j.mcpro.2026.101536

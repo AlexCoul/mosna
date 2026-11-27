@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "mosna"
-version = "0.1.0"
+version = "1.0.0"
 description = "Multi-omics spatial network analysis library"
 readme = "README.md"
 license = { text = "GPL-3.0-or-later" }
@@ -12,7 +12,9 @@ authors = [{ name = "Alexis Coullomb" }]
 requires-python = ">=3.10,<3.13"
 keywords = ["spatial networks", "cells", "transcriptomics", "proteomics"]
 classifiers = [
-    "Development Status :: 3 - Alpha",
+    "Development Status :: 5 - Production/Stable",
+    "Intended Audience :: Science/Research",
+    "Topic :: Scientific/Engineering :: Bio-Informatics",
     "License :: OSI Approved :: GNU General Public License v3 (GPLv3)",
     "Programming Language :: Python :: 3",
     "Operating System :: OS Independent",
@@ -24,7 +26,7 @@ classifiers = [
 dependencies = [
     "numpy",
     "pandas",
-    "scipy==1.13.*",
+    "scipy>=1.13",
     "matplotlib",
     "seaborn",
     "colorcet",
@@ -45,7 +47,7 @@ dependencies = [
     "hdbscan",              # lazy, niches: clustering
     "leidenalg",            # lazy, niches: clustering (pulls igraph)
     "torchgmm",             # lazy, niches: GMM clustering (pulls torch)
-    "tysserand",  # needs the CSR version, see [tool.uv.sources]
+    "tysserand>=1.0,<2",    # CSR networks API
 ]
 
 [project.optional-dependencies]
@@ -55,8 +57,9 @@ notebooks = ["ipykernel", "ipywidgets", "scanpy", "openpyxl", "odfpy"]
 viz = ["napari[pyqt5]"]
 # Extra analyses used in some example scripts
 extras = ["fastcluster", "gudhi", "torch_geometric"]
-# SCAN-IT niches (make_features_SCANIT)
-scanit = ["scanit", "gudhi", "torch_geometric"]
+# SCAN-IT niches (make_features_SCANIT). SCAN-IT itself is not on PyPI (the
+# `scanit` package there is unrelated): pip install git+https://github.com/zcang/SCAN-IT
+scanit = ["gudhi", "torch_geometric"]
 # RAPIDS GPU acceleration (Linux + CUDA 12 only); enables `gpu_clustering`
 gpu = [
     "cupy-cuda12x; sys_platform == 'linux'",
@@ -72,6 +75,9 @@ dev = [
     "pytest",
     "ruff>=0.17.6",
 ]
+# SCAN-IT from GitHub for uv users (see [tool.uv.sources]):
+# uv sync --extra scanit --group scanit
+scanit = ["scanit"]
 docs = [
     "mkdocs<2",
     "mkdocs-material>=9.7.7",
@@ -81,13 +87,14 @@ docs = [
 
 [project.urls]
 Homepage = "https://github.com/AlexCoul/mosna"
+Documentation = "https://mosna.readthedocs.io"
+Changelog = "https://github.com/AlexCoul/mosna/blob/main/CHANGELOG.md"
 Paper = "https://www.mcponline.org/article/S1535-9476(26)00032-0/fulltext"
 
 [tool.setuptools.packages.find]
 include = ["mosna*"]
 
 [tool.uv.sources]
-tysserand = { git = "https://github.com/VeraPancaldiLab/tysserand", branch = "develop" }
 scanit = { git = "https://github.com/zcang/SCAN-IT" }
 cudf-cu12 = { index = "nvidia" }
 cuml-cu12 = { index = "nvidia" }
@@ -105,7 +112,7 @@ constraint-dependencies = ["torch>=2.4", "pytorch-lightning>=2.5"]
 
 [tool.ruff]
 line-length = 100
-extend-exclude = ["examples", "_wip", "build"]
+extend-exclude = ["examples", "scripts", "_wip", "build"]
 
 [tool.ruff.format]
 # keep the existing mix of quotes instead of rewriting every string

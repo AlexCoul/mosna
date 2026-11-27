@@ -3,7 +3,7 @@ Deprecated namespace: ``from mosna import mosna``.
 
 The code lives in the submodules of the package and every public function is
 available from the package itself: use ``import mosna``.
-This module will be removed in a future release.
+This module will be removed in v2.0.
 """
 
 import sys
@@ -12,8 +12,8 @@ import warnings
 # FutureWarning rather than DeprecationWarning: the latter is hidden by default
 # when triggered from library code, and users mostly import from notebooks/scripts.
 warnings.warn(
-    "`from mosna import mosna` is deprecated and will be removed in a future "
-    "release, use `import mosna` instead.",
+    "`from mosna import mosna` is deprecated and will be removed in v2.0, "
+    "use `import mosna` instead.",
     FutureWarning,
     stacklevel=2,
 )

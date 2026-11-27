@@ -1,5 +1,7 @@
 site_name: mosna
 site_description: Multi-Omics Spatial Network Analysis
+# canonical URL of the version being built on ReadTheDocs (versioned docs)
+site_url: !ENV [READTHEDOCS_CANONICAL_URL, ""]
 repo_url: https://github.com/AlexCoul/mosna
 repo_name: AlexCoul/mosna
 

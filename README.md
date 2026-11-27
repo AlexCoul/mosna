@@ -2,6 +2,8 @@
 
 **`mosna`** is a Python package for **spatial omics data analysis**, designed to extract clinically relevant features from single-cell spatial measurements (transcriptomics, proteomics, multiplexed imaging). MOSNA reconstructs spatial networks, computes interaction and neighborhood statistics, and trains predictive models integrating clinical outcomes.
 
+📖 **Documentation:** [mosna.readthedocs.io](https://mosna.readthedocs.io) · 📝 [Changelog](https://github.com/AlexCoul/mosna/blob/main/CHANGELOG.md)
+
 
 ## Overview of the Analysis Pipeline
 
@@ -19,7 +21,14 @@ The pipeline stages:
 
 ## 🔧 Installation
 
-### Using uv (recommended)
+### From PyPI
+
+```bash
+pip install mosna                # core library (CPU)
+pip install "mosna[notebooks]"   # + what the example notebooks need
+```
+
+### From source, using uv (recommended for development)
 
 Install [uv](https://docs.astral.sh/uv/), then from the repository root:
 
@@ -37,11 +46,14 @@ Optional dependency groups (combine with several `--extra`):
 | `notebooks` | `ipykernel`, `ipywidgets`, `scanpy`, `openpyxl`, `odfpy`              |
 | `viz`       | `napari` (with PyQt5)                                                 |
 | `extras`    | `fastcluster`, `gudhi`, `torch_geometric`                             |
-| `scanit`    | SCAN-IT (from GitHub) + its undeclared deps `gudhi`, `torch_geometric` |
+| `scanit`    | SCAN-IT's undeclared deps `gudhi`, `torch_geometric` (see below)       |
 | `gpu`       | RAPIDS `cupy`, `cudf`, `cuml`, `cugraph` (CUDA 12, from pypi.nvidia.com) |
 | `all`       | `notebooks` + `viz` + `extras`                                        |
 
-`tysserand` is installed from the `develop` branch on GitHub (the CSR version, not yet on PyPI).
+SCAN-IT itself is not on PyPI (the `scanit` package there is unrelated): install it from GitHub with
+`pip install git+https://github.com/zcang/SCAN-IT`, or with uv `uv sync --extra scanit --group scanit`.
+
+`tysserand` (>= 1.0) is installed from PyPI.
 To develop both libraries side by side, install your local copy on top: `uv pip install -e ../tysserand`.
 Register the environment as a Jupyter kernel with `uv run python -m ipykernel install --user --name mosna`.
 
@@ -51,7 +63,7 @@ Register the environment as a Jupyter kernel with `uv run python -m ipykernel in
 conda create -n mosna-gpu -c rapidsai -c conda-forge -c nvidia -c pytorch \
   rapids=23.04.01 python=3.10 cuda-version=11.2 pytorch=1.12.1 scanpy
 conda activate mosna-gpu
-pip install ipykernel ipywidgets tysserand scipy==1.13
+pip install ipykernel ipywidgets
 cd /path/to/mosna
 pip install -e .
 ```
@@ -61,7 +73,7 @@ pip install -e .
 ```bash
 conda create -n mosna -c conda-forge python=3.10 scanpy
 conda activate mosna
-pip install ipykernel ipywidgets tysserand scipy==1.13
+pip install ipykernel ipywidgets
 pip install -e .
 ```
 

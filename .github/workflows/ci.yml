@@ -5,7 +5,7 @@ on:
     branches: [main, develop, wip-codex]
   pull_request:
   workflow_dispatch:
-  # catch API drift of tysserand's develop branch even without mosna changes
+  # weekly test against tysserand's develop branch, to catch API drift early
   schedule:
     - cron: "0 4 * * 1"
 
@@ -51,8 +51,9 @@ jobs:
       - name: Install
         run: uv sync --locked --group dev $SKIP_TORCH
       - name: Install tysserand from its develop branch
-        # the lockfile pins a commit of tysserand's develop branch: test
-        # against its latest commit to catch API changes early
+        # pushes and PRs test the released tysserand pinned in the lockfile;
+        # the weekly run tests its develop branch to catch API changes early
+        if: github.event_name == 'schedule'
         run: uv pip install --reinstall-package tysserand "tysserand @ git+https://github.com/VeraPancaldiLab/tysserand@develop"
       - name: Tests
         run: uv run --no-sync pytest -q tests
