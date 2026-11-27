@@ -2,10 +2,10 @@
 
 These validate that the CSR-based implementations reproduce the original
 edge-list semantics (mixing matrix / assortativity) and the documented NAS
-behaviour, plus the new .npz network IO. They use the *local* tysserand source
-and stub the few heavy optional dependencies that are not needed here."""
+behaviour (network construction, conversion and IO are tested in tysserand).
+They use the *local* tysserand source and stub the few heavy optional
+dependencies that are not needed here."""
 import numpy as np
-import pandas as pd
 import pytest
 from scipy.sparse import csr_matrix
 
@@ -104,27 +104,6 @@ def test_neighbors_csr():
     assert set(mm.neighbors(A, 2).tolist()) == {0, 1}
 
 
-def test_save_load_roundtrip(tmp_path):
-    _, A = mm.make_high_assort_net()
-    p = tmp_path / "edges_test.npz"
-    ty.save_network(A, p)
-    B = ty.load_network(p)
-    assert isinstance(B, csr_matrix)
-    assert (A != B).nnz == 0
-
-
-def test_migrate_edges_to_npz(tmp_path):
-    nodes, A = mm.make_trigonal_net()
-    pairs = ty.csr_to_edge_pairs(A)
-    nodes.to_parquet(tmp_path / "nodes_patient-1_sample-1.parquet", index=False)
-    pd.DataFrame(pairs, columns=['source', 'target']).to_parquet(
-        tmp_path / "edges_patient-1_sample-1.parquet", index=False)
-    ty.migrate_edges_to_npz(tmp_path, verbose=0)
-    B = ty.load_network(tmp_path / "edges_patient-1_sample-1.npz")
-    assert B.shape == (len(nodes), len(nodes))
-    assert (B != A).nnz == 0
-
-
 def test_randomized_mixmat_shapes():
     nodes, A = mm.make_high_assort_net()
     attrs = ['a', 'b', 'c']
@@ -139,13 +118,3 @@ def test_sample_assort_mixmat_runs():
                                     n_shuffle=10, parallel=False, verbose=0)
     assert stats.shape[0] == 1
     assert float(stats['# total'].iloc[0]) == len(nodes)
-
-
-def test_link_solitaries_csr():
-    # 4 collinear nodes; only 0-1 linked, nodes 2 and 3 are solitary
-    coords = np.array([[0., 0], [1, 0], [2, 0], [3, 0]])
-    A = ty.vectors_to_csr(np.array([[0, 1]]), n_nodes=4)
-    B = ty.link_solitaries(coords, A, method='knn', min_neighbors=1, verbose=0)
-    assert isinstance(B, csr_matrix)
-    deg = np.asarray(B.sum(axis=1)).ravel()
-    assert (deg > 0).all()  # no solitary node remains
