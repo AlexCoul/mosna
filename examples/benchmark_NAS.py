@@ -281,7 +281,7 @@ def worker(args):
     import warnings
     warnings.simplefilter('ignore')
     from scipy.sparse import triu
-    from mosna import mosna as mm
+    import mosna as mm
 
     A = get_network(args.cache_dir, args.n_nodes)
     n_edges = int(A.nnz // 2)

@@ -13,7 +13,8 @@ import pytest
 from scipy.sparse import csr_matrix, random as sparse_random
 
 import tysserand as ty
-from mosna import mosna as mm
+import mosna as mm
+from mosna import _parallel
 
 GB = 1024 ** 3
 REPO = Path(__file__).resolve().parents[1]
@@ -26,19 +27,19 @@ REPO = Path(__file__).resolve().parents[1]
     ('1.5G', 1.5 * GB), (1000, 1000.0),
 ])
 def test_parse_memory(memory, expected):
-    assert mm._parse_memory(memory) == expected
+    assert _parallel._parse_memory(memory) == expected
 
 
 def test_parse_memory_invalid():
     with pytest.raises(ValueError):
-        mm._parse_memory('lots')
+        _parallel._parse_memory('lots')
 
 
 @pytest.fixture
 def cores_and_memory(monkeypatch):
     """A machine with 24 CPUs and 31 GB of available memory."""
-    monkeypatch.setattr(mm, 'cpu_count', lambda: 24)
-    monkeypatch.setattr(mm, '_available_memory', lambda: 31 * GB)
+    monkeypatch.setattr(_parallel, 'cpu_count', lambda: 24)
+    monkeypatch.setattr(_parallel, '_available_memory', lambda: 31 * GB)
 
 
 @pytest.mark.parametrize("parallel, n_tasks, memory_limit, expected", [
@@ -55,18 +56,18 @@ def cores_and_memory(monkeypatch):
     ('max', 100, 'max', 13),      # legacy value, same as 'auto'
 ])
 def test_n_parallel_workers(cores_and_memory, parallel, n_tasks, memory_limit, expected):
-    assert mm._n_parallel_workers(parallel, n_tasks, memory_limit) == expected
+    assert _parallel._n_parallel_workers(parallel, n_tasks, memory_limit) == expected
 
 
 def test_n_parallel_workers_unknown_memory(monkeypatch):
-    monkeypatch.setattr(mm, 'cpu_count', lambda: 8)
-    monkeypatch.setattr(mm, '_available_memory', lambda: None)
-    assert mm._n_parallel_workers('max', 100, '4GB') == 8
+    monkeypatch.setattr(_parallel, 'cpu_count', lambda: 8)
+    monkeypatch.setattr(_parallel, '_available_memory', lambda: None)
+    assert _parallel._n_parallel_workers('max', 100, '4GB') == 8
 
 
 def test_n_parallel_workers_invalid():
     with pytest.raises(ValueError):
-        mm._n_parallel_workers('all', 10)
+        _parallel._n_parallel_workers('all', 10)
 
 
 # ------ parallel == sequential ------
@@ -212,19 +213,48 @@ def test_import_does_not_load_heavy_libraries(tmp_path):
              'leidenalg', 'scanorama', 'sksurv', 'xgboost', 'anndata']
     out = run_python(textwrap.dedent(f"""
         import sys
-        from mosna import mosna
+        import mosna
         print([m for m in {heavy!r} if m in sys.modules])
         """), cwd=tmp_path)
     assert out.strip() == '[]'
 
 
-def test_import_does_not_use_deprecated_tysserand_module(tmp_path):
+def test_import_does_not_use_deprecated_modules(tmp_path):
     out = run_python(textwrap.dedent("""
-        import sys
-        from mosna import mosna
-        print('tysserand.tysserand' in sys.modules)
+        import sys, warnings
+        warnings.simplefilter('error', FutureWarning)
+        import mosna
+        print([m for m in ['mosna.mosna', 'tysserand.tysserand'] if m in sys.modules])
         """), cwd=tmp_path)
-    assert out.strip() == 'False'
+    assert out.strip() == '[]'
+
+
+def test_legacy_module_is_deprecated_with_same_api():
+    import inspect
+    sys.modules.pop('mosna.mosna', None)
+    vars(mm).pop('mosna', None)
+    with pytest.warns(FutureWarning, match='import mosna'):
+        from mosna import mosna as legacy
+    public = lambda mod: {n for n, o in vars(mod).items()
+                          if inspect.isfunction(o) and not n.startswith('_')}
+    assert public(legacy) == public(mm)
+    assert legacy.make_features_NAS is mm.make_features_NAS
+
+
+@pytest.mark.parametrize('namespace', ['mosna', 'mosna.mosna'])
+def test_settings_reach_submodules(namespace, monkeypatch):
+    import importlib
+    import warnings
+    from mosna import _gpu
+    with warnings.catch_warnings():
+        warnings.simplefilter('ignore', FutureWarning)
+        ns = importlib.import_module(namespace)
+    monkeypatch.setattr(_gpu, 'gpu_clustering', None, raising=False)
+    monkeypatch.setattr(_parallel, 'WORKER_MEMORY_DEFAULT', _parallel.WORKER_MEMORY_DEFAULT)
+    ns.gpu_clustering = False
+    assert _gpu._use_gpu_clustering() is False and mm.gpu_clustering is False
+    ns.WORKER_MEMORY_DEFAULT = '3GB'
+    assert _parallel.WORKER_MEMORY_DEFAULT == '3GB' == mm.WORKER_MEMORY_DEFAULT
 
 
 def test_workers_do_not_reexecute_unguarded_script(networks_dir, tmp_path):
@@ -235,7 +265,7 @@ def test_workers_do_not_reexecute_unguarded_script(networks_dir, tmp_path):
     script.write_text(textwrap.dedent(f"""
         with open({str(marker)!r}, 'a') as f:
             f.write('x')
-        from mosna import mosna
+        import mosna
         nas = mosna.compute_spatial_omic_features_all_networks(
             net_dir={str(networks_dir)!r}, use_attributes=['m0', 'm1'],
             parallel_groups=2, memory_limit=None, verbose=0)

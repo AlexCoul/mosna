@@ -27,7 +27,7 @@ Install [uv](https://docs.astral.sh/uv/), then from the repository root:
 uv sync                      # core library (CPU), Python 3.10 (pinned in .python-version)
 uv sync --extra notebooks    # + Jupyter kernel, scanpy, Excel/ODS readers for examples/
 uv sync --all-extras         # everything, including GPU (Linux + CUDA 12)
-uv run python -c "from mosna import mosna"
+uv run python -c "import mosna"
 ```
 
 Optional dependency groups (combine with several `--extra`):

@@ -10,7 +10,7 @@ from scipy import stats
 from scipy.sparse import csr_matrix, random as sparse_random
 
 import tysserand as ty
-from mosna import mosna as mm
+import mosna as mm
 
 BASE_STATS = ['sum', 'count', 'mean', 'std', 'var', 'min', 'max', 'median', 'iqr',
               'mad', 'skew', 'kurtosis', 'p90', 'p2.5', 'q0.25', 'p0', 'p100']
