@@ -8,8 +8,9 @@ The flag lives in this module; ``mosna.gpu_clustering`` reads and sets it.
 def _detect_gpu_clustering():
     """True if the RAPIDS stack used for GPU clustering can be imported."""
     try:
-        import cupy, cugraph, cudf  # noqa: F401
+        import cudf  # noqa: F401
         from cuml import HDBSCAN  # noqa: F401
+
         return True
     except Exception:
         return False

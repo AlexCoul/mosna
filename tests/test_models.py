@@ -1,7 +1,9 @@
 """logistic_regression and screen_nas_parameters on small synthetic data."""
+
 import logging
 
 import matplotlib
+
 matplotlib.use("Agg")
 import numpy as np
 import pandas as pd
@@ -29,8 +31,17 @@ def data():
 
 
 def fit(data, **kwargs):
-    kwargs = {**dict(y_name='resp', col_drop=['sample'], l1_ratios_list=[['default', [0.5]]],
-                     plot_coefs=False, plot_confusion_matrix=False, verbose=0), **kwargs}
+    kwargs = {
+        **dict(
+            y_name='resp',
+            col_drop=['sample'],
+            l1_ratios_list=[['default', [0.5]]],
+            plot_coefs=False,
+            plot_confusion_matrix=False,
+            verbose=0,
+        ),
+        **kwargs,
+    }
     return mm.logistic_regression(data, **kwargs)['default']
 
 
@@ -38,7 +49,12 @@ def test_logistic_regression_variables(data):
     model = fit(data)
     # the named index is dropped, an unnamed index is not used as a variable
     assert sorted(model['coef'].index) == ['v0', 'v1', 'v2', 'v3']
-    assert sorted(fit(data.reset_index(drop=True), col_drop=None)['coef'].index) == ['v0', 'v1', 'v2', 'v3']
+    assert sorted(fit(data.reset_index(drop=True), col_drop=None)['coef'].index) == [
+        'v0',
+        'v1',
+        'v2',
+        'v3',
+    ]
     assert model['score']['ROC AUC'] > 0.75
     assert len(model['preds']) == 30
 
@@ -47,8 +63,9 @@ def test_logistic_regression_null_model_keeps_model(data):
     model = fit(data, compare_null_model=True)
     assert 'ROC AUC Null Model' in model['score']
     # the returned model is the one trained on the true response
-    np.testing.assert_allclose(model['model'].coef_.ravel(),
-                               model['coef'].loc[['v0', 'v1', 'v2', 'v3'], 'coef'].values)
+    np.testing.assert_allclose(
+        model['model'].coef_.ravel(), model['coef'].loc[['v0', 'v1', 'v2', 'v3'], 'coef'].values
+    )
     assert model['C'] == np.round(model['model'].C_[0], 4)
 
 
@@ -69,9 +86,16 @@ def test_logistic_regression_patient_groups(data):
 
 
 def test_screening_grid():
-    grid = _ScreeningGrid.from_args(['none', 'umap'], [2], [10, 20], ['euclidean'], ['leiden'],
-                                    None, {'leiden': {'clust_size_param_name': 'resolution',
-                                                      'iter_clust_size_param': [0.1, 1]}}, None)
+    grid = _ScreeningGrid.from_args(
+        ['none', 'umap'],
+        [2],
+        [10, 20],
+        ['euclidean'],
+        ['leiden'],
+        None,
+        {'leiden': {'clust_size_param_name': 'resolution', 'iter_clust_size_param': [0.1, 1]}},
+        None,
+    )
     params = list(grid.cluster_params())
     # reducer 'none' has no dim_clust, k_cluster <= n_neighbors
     assert len(params) == (1 + 1) * (1 + 2) * 2
@@ -95,13 +119,25 @@ def test_screen_nas_parameters_binary(tmp_path, monkeypatch):
     var_aggreg = pd.DataFrame(np.vstack(feats), columns=['m1', 'm2', 'm3'])
     info = pd.DataFrame(rows, columns=['patient', 'sample'])
     status = pd.DataFrame({'resp': resp}, index=pd.Index(np.arange(n_samples), name='sample'))
-    kwargs = dict(pred_type='binary', predict_key='sample', group_col='resp', var_label='sample',
-                  sof_dir=tmp_path, verbose=0, iter_reducer_type=['none'], iter_n_neighbors=[10],
-                  iter_metric=['euclidean'], iter_clusterer_type=['spectral'], iter_normalize=['total', 'obs'],
-                  clust_size_params={'spectral': {'clust_size_param_name': 'n_clusters',
-                                                  'iter_clust_size_param': [3]}})
-    res = mm.screen_nas_parameters(status, var_aggreg, info, recompute=True, plot_heatmap=True,
-                                   min_score_plot=0, **kwargs)
+    kwargs = dict(
+        pred_type='binary',
+        predict_key='sample',
+        group_col='resp',
+        var_label='sample',
+        sof_dir=tmp_path,
+        verbose=0,
+        iter_reducer_type=['none'],
+        iter_n_neighbors=[10],
+        iter_metric=['euclidean'],
+        iter_clusterer_type=['spectral'],
+        iter_normalize=['total', 'obs'],
+        clust_size_params={
+            'spectral': {'clust_size_param_name': 'n_clusters', 'iter_clust_size_param': [3]}
+        },
+    )
+    res = mm.screen_nas_parameters(
+        status, var_aggreg, info, recompute=True, plot_heatmap=True, min_score_plot=0, **kwargs
+    )
     assert len(res) == 2 and (res['n_clusters'] == 3).all()
     # heatmaps of the niches composition, raw and z-scored, for each normalization
     assert len(list(tmp_path.rglob('biclustering_*.jpg'))) == 4
@@ -118,3 +154,12 @@ def test_inputs_are_not_modified(data):
     columns = list(X.columns)
     mm.stepwise_regression(X, data['resp'])
     assert list(X.columns) == columns
+
+
+def test_make_clean_dummies():
+    data = pd.DataFrame({'sex': ['F', 'M', None, 'F'], 'grade': ['I', 'II', 'III', 'I']})
+    dum = mm.make_clean_dummies(data, thresh=0.5, verbose=0)
+    # binary variable: first class dropped, missing values kept as NaN
+    assert list(dum.columns) == ['sex_M', 'grade_I', 'grade_II', 'grade_III']
+    assert np.isnan(dum.loc[2, 'sex_M'])
+    np.testing.assert_array_equal(dum['grade_II'], [0, 1, 0, 0])

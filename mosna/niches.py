@@ -7,18 +7,18 @@ composition.
 from __future__ import annotations
 
 import logging
+from multiprocessing import cpu_count
+from pathlib import Path
+from typing import TYPE_CHECKING, Any, Iterable, Tuple, Union
+
+import composition_stats as cs
+import joblib
 import numpy as np
 import pandas as pd
-from pathlib import Path
-import joblib
-from tqdm import tqdm
-from scipy.spatial import cKDTree
-from scipy.sparse import csr_matrix
-import composition_stats as cs
-from typing import Any, Tuple, Union, Iterable
-from multiprocessing import cpu_count
 import tysserand as ty
-from typing import TYPE_CHECKING
+from scipy.sparse import csr_matrix
+from scipy.spatial import cKDTree
+from tqdm import tqdm
 
 if TYPE_CHECKING:
     import anndata as ad
@@ -45,10 +45,10 @@ __all__ = [
 
 
 def make_features_STAGATE(
-    X: np.array, 
-    pairs: np.array, 
+    X: np.array,
+    pairs: np.array,
     var_names: Union[Iterable[str], None] = None,
-    ) -> pd.DataFrame:
+) -> pd.DataFrame:
     """
     Compute feature vectors of each node in a network
     given the STAGATE method.
@@ -72,15 +72,15 @@ def make_features_STAGATE(
 
 
 def make_features_SCANIT(
-    X: np.array = None, 
-    coords: np.array = None, 
-    A: csr_matrix = None, 
+    X: np.array = None,
+    coords: np.array = None,
+    A: csr_matrix = None,
     adata: 'ad.AnnData' = None,
     var_names: Union[Iterable[str], None] = None,
     spatial_graph_kwargs: Union[dict, None] = None,
     spatial_representation: Union[dict, None] = None,
     return_anndata: bool = False,
-    ) -> pd.DataFrame:
+) -> pd.DataFrame:
     """
     Compute feature vectors of each node in a network
     given the SCAN-IT method.
@@ -115,19 +115,19 @@ def make_features_SCANIT(
     if adata is None:
         adata = ty.add_to_AnnData(
             coords,
-            A, 
+            A,
             adata=None,
             counts=X,
             obs_names=None,
             var_names=var_names,
             return_adata=True,
-            )
+        )
 
     # make a sparse matrix in adata.obsp['scanit-graph']
     if spatial_graph_kwargs is None:
         spatial_graph_kwargs = {
-            'method': 'alpha shape', 
-            'alpha_n_layer': 2, 
+            'method': 'alpha shape',
+            'alpha_n_layer': 2,
             'knn_n_neighbors': 5,
         }
     scanit.tl.spatial_graph(adata, **spatial_graph_kwargs)
@@ -135,17 +135,17 @@ def make_features_SCANIT(
     if spatial_representation is None:
         spatial_representation = {
             'n_h': 30,
-            'n_epoch': 2000, 
-            'lr': 0.001, 
-            'device': 'cuda', 
-            'n_consensus': 1, 
-            'projection': 'mds', 
-            'python_seed': 0, 
-            'torch_seed': 0, 
+            'n_epoch': 2000,
+            'lr': 0.001,
+            'device': 'cuda',
+            'n_consensus': 1,
+            'projection': 'mds',
+            'python_seed': 0,
+            'torch_seed': 0,
             'numpy_seed': 0,
         }
     scanit.tl.spatial_representation(adata, **spatial_representation)
-    
+
     if return_anndata:
         return adata
     else:
@@ -155,13 +155,13 @@ def make_features_SCANIT(
 
 
 def make_niches_HMRF(
-    X: np.array = None, 
-    coords: np.array = None, 
-    pairs: np.array = None, 
+    X: np.array = None,
+    coords: np.array = None,
+    pairs: np.array = None,
     var_names: Union[Iterable[str], None] = None,
     k: int = 10,
     betas: list[int] = None,
-    ) -> pd.DataFrame:
+) -> pd.DataFrame:
     """
     Compute niche IDs vector of each node in a network
     given the  hidden Markov random field (HMRF) method
@@ -182,7 +182,7 @@ def make_niches_HMRF(
     betas : list[int]
         beta value of the HMRF model, controlling the smoothness of
         clustering. If None default values are used based on feature
-        numbers, otherwise, a vector of three values: initial beta, 
+        numbers, otherwise, a vector of three values: initial beta,
         beta increment, and number of betas
 
     Returns
@@ -205,7 +205,7 @@ def aggregate_cell_types(
     file_name: str = 'cell_types.npy',
     save_data: bool = True,
     force_recompute: bool = False,
-    ) -> np.ndarray:
+) -> np.ndarray:
     """
     Aggregate cell types in the same order of patients and samples
     IDs as for the Neighbors Aggregation Statistics method.
@@ -215,7 +215,7 @@ def aggregate_cell_types(
     var_aggreg_samples_info : pd.DataFrame
         Patient and sample IDs of each cell of the aggregated statistics.
     cohort_data : pd.DataFrame
-        Data from the cohort per cell, including patients and samples IDs, 
+        Data from the cohort per cell, including patients and samples IDs,
         and cell types.
     pheno_col : str
         Column name of cell types.
@@ -230,13 +230,13 @@ def aggregate_cell_types(
     save_data : bool
         If True, save aggregated data to disk.
     force_recompute : bool
-        If True, recompute aggregated cell types even if 
+        If True, recompute aggregated cell types even if
         present on disk.
 
     Returns
     -------
     cell_types : np.array
-        Numpy array of cell types.        
+        Numpy array of cell types.
     """
 
     if nodes_dir is not None:
@@ -251,38 +251,37 @@ def aggregate_cell_types(
     uniq_pairs = var_aggreg_samples_info.drop_duplicates()
 
     all_cell_types = []
-    for idx, patient_id, sample_id in tqdm(uniq_pairs.itertuples()):
+    for _, patient_id, sample_id in tqdm(uniq_pairs.itertuples()):
         cell_types = cohort_data.loc[
-                        (cohort_data[patient_col] == patient_id) &
-                        (cohort_data[sample_col] == int(sample_id)),
-                        pheno_col,
-                        ]
+            (cohort_data[patient_col] == patient_id) & (cohort_data[sample_col] == int(sample_id)),
+            pheno_col,
+        ]
         all_cell_types.append(cell_types.values)
     cell_types = np.hstack([*all_cell_types])
     logger.info(f'Concatenated {cell_types.size} cells')
-    
+
     if save_data:
         if nodes_dir is not None:
             path_cell_types = nodes_dir / file_name
             np.save(path_cell_types, cell_types)
         else:
             logger.warning("Provide `nodes_dir` to save aggregated cell types data.")
-    
+
     return cell_types
 
 
-def make_niches_composition(var: ArrayLike, niches: ArrayLike, var_label: str = 'variable', normalize: str = 'total') -> pd.DataFrame:
+def make_niches_composition(
+    var: ArrayLike, niches: ArrayLike, var_label: str = 'variable', normalize: str = 'total'
+) -> pd.DataFrame:
     """
     Make a counts matrix of cell types composition of niches.
     """
-    df = pd.DataFrame({var_label: var,
-                       'niches': niches})
+    df = pd.DataFrame({var_label: var, 'niches': niches})
     df['counts'] = np.arange(df.shape[0])
     counts = df.groupby([var_label, 'niches']).count()
-    counts = counts.reset_index().pivot(
-        index=var_label, 
-        columns='niches', 
-        values='counts').fillna(0)
+    counts = (
+        counts.reset_index().pivot(index=var_label, columns='niches', values='counts').fillna(0)
+    )
     if normalize == 'total':
         counts = counts / df.shape[0]
     elif normalize == 'obs':
@@ -300,7 +299,7 @@ def make_niches_composition(var: ArrayLike, niches: ArrayLike, var_label: str = 
     elif normalize == 'niche&obs':
         counts = counts.div(counts.sum(axis=1), axis=0)
         counts = counts / counts.sum(axis=0)
-    
+
     return counts
 
 
@@ -310,7 +309,7 @@ def make_reducer_name(
     n_neighbors: int | None = None,
     metric: str | None = None,
     min_dist: float | None = None,
-    ) -> str:
+) -> str:
     if reducer_type == 'umap':
         reducer_name = f"reducer-{reducer_type}_dim-{n_dimensions}_nneigh-{n_neighbors}_metric-{metric}_min_dist-{min_dist}"
     elif reducer_type == 'none':
@@ -319,20 +318,20 @@ def make_reducer_name(
 
 
 def get_reducer(
-    data: pd.DataFrame, 
-    data_dir: str | Path, 
-    reducer_type: str = 'umap', 
-    n_components: int = 2, 
-    n_neighbors: int = 15, 
-    metric: str = 'manhattan', 
-    min_dist: float = 0.0, 
+    data: pd.DataFrame,
+    data_dir: str | Path,
+    reducer_type: str = 'umap',
+    n_components: int = 2,
+    n_neighbors: int = 15,
+    metric: str = 'manhattan',
+    min_dist: float = 0.0,
     force_recompute: bool = False,
-    save_reduced_coords: bool = True, 
+    save_reduced_coords: bool = True,
     save_reducer: bool = False,
-    return_path_coords: bool = False, 
-    random_state: int | None = None, 
+    return_path_coords: bool = False,
+    random_state: int | None = None,
     verbose: int = 1,
-    ):
+):
     """
     Generate or load a dimensionality reduction (DR) model and transformed (reduced) data.
 
@@ -353,10 +352,10 @@ def get_reducer(
     min_dist : float
         Minimum distance between DRed data, we usually want 0.
     save_reducer : bool
-        Whether the reducer object is saved. 
+        Whether the reducer object is saved.
     random_state : int
         Controls the random initialization of the DR model.
-    
+
     Returns
     -------
     embedding : ndarray
@@ -380,10 +379,11 @@ def get_reducer(
         embedding = np.load(path_coords)
         reducer = joblib.load(path_reducer) if path_reducer.exists() else None
     else:
-        if verbose > 0: 
+        if verbose > 0:
             logger.info("Computing dimensionality reduction")
         if reducer_type == 'umap':
             from umap import UMAP
+
             n_neighbors = int(n_neighbors)
             reducer = UMAP(
                 random_state=random_state,
@@ -391,7 +391,7 @@ def get_reducer(
                 n_neighbors=n_neighbors,
                 metric=metric,
                 min_dist=min_dist,
-                )
+            )
             if isinstance(data, pd.DataFrame):
                 embedding = reducer.fit_transform(data.values)
             else:
@@ -410,37 +410,37 @@ def get_reducer(
         if save_reducer:
             # save the reducer object
             joblib.dump(reducer, path_reducer)
-    
+
     if return_path_coords:
         return embedding, reducer, path_coords
     return embedding, reducer
 
 
 def get_clusterer(
-        data: pd.DataFrame,
-        data_dir: str | Path,
-        reducer_type: str = 'umap', 
-        n_neighbors: int = 15, 
-        metric: str = 'manhattan', 
-        min_dist: float = 0.0,
-        clusterer_type: str = 'leiden', 
-        dim_clust: int = 2, 
-        k_cluster: int = 15, 
-        resolution: float = 0.005,
-        resolution_parameter: float | None = None,
-        n_clusters: int | None = None,
-        ecg_min_weight: float = 0.05, 
-        ecg_ensemble_size: int = 20,
-        min_cluster_size: float = 0.001,
-        noise_to_cluster: bool = False,
-        flavor: str | None = None,
-        avoid_neigh_overflow: bool = True,
-        force_recompute: bool = False, 
-        use_gpu: bool = True,
-        random_state: int | None = None,
-        save_net_data: bool = True,
-        verbose: int = 1,
-        ) -> tuple[np.ndarray, Path, int, Any]:
+    data: pd.DataFrame,
+    data_dir: str | Path,
+    reducer_type: str = 'umap',
+    n_neighbors: int = 15,
+    metric: str = 'manhattan',
+    min_dist: float = 0.0,
+    clusterer_type: str = 'leiden',
+    dim_clust: int = 2,
+    k_cluster: int = 15,
+    resolution: float = 0.005,
+    resolution_parameter: float | None = None,
+    n_clusters: int | None = None,
+    ecg_min_weight: float = 0.05,
+    ecg_ensemble_size: int = 20,
+    min_cluster_size: float = 0.001,
+    noise_to_cluster: bool = False,
+    flavor: str | None = None,
+    avoid_neigh_overflow: bool = True,
+    force_recompute: bool = False,
+    use_gpu: bool = True,
+    random_state: int | None = None,
+    save_net_data: bool = True,
+    verbose: int = 1,
+) -> tuple[np.ndarray, Path, int, Any]:
     """
     Generate or load a clustering model and cluster labels.
 
@@ -459,8 +459,8 @@ def get_clusterer(
     min_dist : float
         Minimum distance between DRed data, we usually want 0.
     clusterer_type : str
-        Clustering algorithm to partition data, either 'leiden', 'ecg' for Ensemble 
-        Clustering for Graphs, 'spectral' for balanced spectral clustering or 'gmm' 
+        Clustering algorithm to partition data, either 'leiden', 'ecg' for Ensemble
+        Clustering for Graphs, 'spectral' for balanced spectral clustering or 'gmm'
         for Gaussian Mixture Model.
     dim_clust : int
         Dimensionality of the reducede space in which data is clustered.
@@ -477,7 +477,7 @@ def get_clusterer(
         ensemble_size parameter for the ecg method.
     flavor : str, None
         If 'CellCharter', uses UMAP for dimensionality reduction, and a gaussian mixture
-        model for clustering. 
+        model for clustering.
     avoid_neigh_overflow : bool, True
         Whether the number of neighbors for clustering is limited by the number of
         neighbors for dimensionality reduction.
@@ -485,7 +485,7 @@ def get_clusterer(
         Whether computation occurs even if results already exist in `data_dir`.
     use_gpu : boo
         If True, GMM clustering leverages GPU.
-    
+
     Returns
     -------
     cluster_labels : ndarray
@@ -523,7 +523,9 @@ def get_clusterer(
             if n_clusters is None:
                 n_clusters = 10
     if clusterer_type not in _CLUSTERERS:
-        raise ValueError(f"`clusterer_type` must be one of {list(_CLUSTERERS)}, not {clusterer_type!r}")
+        raise ValueError(
+            f"`clusterer_type` must be one of {list(_CLUSTERERS)}, not {clusterer_type!r}"
+        )
     k_cluster = int(k_cluster)
     if avoid_neigh_overflow and k_cluster > n_neighbors:
         if verbose > 0:
@@ -568,15 +570,25 @@ def get_clusterer(
         if verbose > 0:
             logger.info(f"There are {nb_clust} clusters")
         if on_graph:
-            output = _read_edges(reduced_net_path, gpu_clustering) if reduced_net_path.exists() else None
+            output = (
+                _read_edges(reduced_net_path, gpu_clustering) if reduced_net_path.exists() else None
+            )
         else:
             output = joblib.load(estimator_path) if estimator_path.exists() else None
         return cluster_labels, cluster_dir, nb_clust, output
 
     # get the embedding of data
     embedding, _ = get_reducer(
-        data, data_dir, reducer_type, dim_clust, n_neighbors,
-        metric, min_dist, random_state=random_state, verbose=verbose)
+        data,
+        data_dir,
+        reducer_type,
+        dim_clust,
+        n_neighbors,
+        metric,
+        min_dist,
+        random_state=random_state,
+        verbose=verbose,
+    )
     if verbose > 0:
         logger.info("Performing clustering")
     if on_graph:
@@ -603,9 +615,11 @@ def get_clusterer(
 # cugraph on GPU) and return cluster labels; the other ones take the embedding
 # and return cluster labels and the fitted estimator.
 
+
 def _read_edges(path, gpu_clustering):
     if gpu_clustering:
         import cudf
+
         return cudf.read_parquet(path)
     return pd.read_parquet(path)
 
@@ -628,14 +642,18 @@ def _knn_graph(embedding, k_cluster, reduced_net_path, gpu_clustering, verbose):
         edges_np = np.hstack((pairs, np.ones((len(pairs), 1)))).astype(np.int32)
         if gpu_clustering:
             import cudf
+
             edges = cudf.DataFrame(edges_np, columns=['src', 'dst', 'weight'])
         else:
             edges = pd.DataFrame(edges_np, columns=['src', 'dst', 'weight'])
 
     if gpu_clustering:
         import cugraph
+
         G = cugraph.Graph()
-        G.from_cudf_edgelist(edges, source='src', destination='dst', edge_attr='weight', renumber=False)
+        G.from_cudf_edgelist(
+            edges, source='src', destination='dst', edge_attr='weight', renumber=False
+        )
     else:
         if A_knn is None:
             A_knn = ty.vectors_to_csr(edges[['src', 'dst']].values, n_nodes=len(embedding))
@@ -646,22 +664,28 @@ def _knn_graph(embedding, k_cluster, reduced_net_path, gpu_clustering, verbose):
 def _cluster_leiden(G, embedding, gpu_clustering, verbose, resolution, **params):
     if gpu_clustering:
         import cugraph
+
         if verbose > 1:
             logger.info("performing leiden clustering on GPU")
         partition, _ = cugraph.leiden(G, max_iter=100, resolution=resolution)
         return partition['partition'].values
     import leidenalg as la
+
     if verbose > 1:
         logger.info("performing leiden clustering on CPU")
-    partition = la.find_partition(G, la.RBConfigurationVertexPartition,
-                                  resolution_parameter=resolution, seed=0)
+    partition = la.find_partition(
+        G, la.RBConfigurationVertexPartition, resolution_parameter=resolution, seed=0
+    )
     return np.array(partition.membership)
 
 
-def _cluster_ecg(G, embedding, gpu_clustering, verbose, ecg_min_weight, ecg_ensemble_size, **params):
+def _cluster_ecg(
+    G, embedding, gpu_clustering, verbose, ecg_min_weight, ecg_ensemble_size, **params
+):
     if not gpu_clustering:
         raise RuntimeError('ecg clustering requires the cugraph library')
     import cugraph
+
     if verbose > 1:
         logger.info("performing ECG clustering on GPU")
     partition = cugraph.ecg(G, min_weight=ecg_min_weight, ensemble_size=ecg_ensemble_size)
@@ -674,32 +698,40 @@ def _cluster_ecg(G, embedding, gpu_clustering, verbose, ecg_min_weight, ecg_ense
 def _cluster_spectral(G, embedding, gpu_clustering, verbose, n_clusters, **params):
     if gpu_clustering:
         import cugraph
+
         if verbose > 1:
             logger.info("performing spectral clustering on GPU")
         partition = cugraph.spectralBalancedCutClustering(G, n_clusters)
         return partition['cluster'].values
     from sklearn.cluster import SpectralClustering
+
     if verbose > 1:
         logger.info("performing spectral clustering on CPU")
-    return SpectralClustering(n_clusters=n_clusters, assign_labels='discretize',
-                              random_state=0).fit_predict(embedding)
+    return SpectralClustering(
+        n_clusters=n_clusters, assign_labels='discretize', random_state=0
+    ).fit_predict(embedding)
 
 
-def _cluster_hdbscan(embedding, gpu_clustering, verbose, min_cluster_size, noise_to_cluster, **params):
+def _cluster_hdbscan(
+    embedding, gpu_clustering, verbose, min_cluster_size, noise_to_cluster, **params
+):
     if gpu_clustering:
         from cuml import HDBSCAN
         from cuml.cluster.hdbscan import all_points_membership_vectors
+
         args_clust = {}
     else:
         from hdbscan import HDBSCAN, all_points_membership_vectors
+
         args_clust = {'core_dist_n_jobs': cpu_count()}
     if min_cluster_size < 1:
         min_cluster_size = int(min_cluster_size * len(embedding))
 
     if noise_to_cluster:
         # assign noise points to their most likely cluster
-        clusterer = HDBSCAN(min_cluster_size=min_cluster_size, min_samples=None,
-                            prediction_data=True, **args_clust)
+        clusterer = HDBSCAN(
+            min_cluster_size=min_cluster_size, min_samples=None, prediction_data=True, **args_clust
+        )
         clusterer.fit(embedding)
         soft_clusters = all_points_membership_vectors(clusterer)
         if len(soft_clusters.shape) > 1:
@@ -715,6 +747,7 @@ def _cluster_hdbscan(embedding, gpu_clustering, verbose, min_cluster_size, noise
 
 def _cluster_gmm(embedding, gpu_clustering, verbose, n_clusters, use_gpu, **params):
     from torchgmm.bayes import GaussianMixture
+
     if use_gpu:
         if verbose > 1:
             logger.info("performing GMM clustering on GPU")
@@ -731,11 +764,20 @@ def _cluster_gmm(embedding, gpu_clustering, verbose, n_clusters, use_gpu, **para
 # clusterer_type: (function, clusters the knn graph, file name of results)
 _CLUSTERERS = {
     'leiden': (_cluster_leiden, True, "leiden_resolution-{resolution}"),
-    'ecg': (_cluster_ecg, True, "ecg_min_weight-{ecg_min_weight}_ensemble_size-{ecg_ensemble_size}"),
+    'ecg': (
+        _cluster_ecg,
+        True,
+        "ecg_min_weight-{ecg_min_weight}_ensemble_size-{ecg_ensemble_size}",
+    ),
     'spectral': (_cluster_spectral, True, "spectral_n_clusters-{n_clusters}"),
-    'hdbscan': (_cluster_hdbscan, False, "hdbscan_min_cluster_size-{min_cluster_size}_noise_to_cluster-{noise_to_cluster}"),
+    'hdbscan': (
+        _cluster_hdbscan,
+        False,
+        "hdbscan_min_cluster_size-{min_cluster_size}_noise_to_cluster-{noise_to_cluster}",
+    ),
     'gmm': (_cluster_gmm, False, "gmm_n_clusters-{n_clusters}"),
 }
+
 
 def relabel_clusters(
     clusters: np.array,
@@ -747,7 +789,7 @@ def relabel_clusters(
     ----------
     clusters : np.array
         Cluster labels.
-    
+
     Returns
     -------
     new_clusters : np.array
@@ -797,7 +839,7 @@ def merge_clusters(
         If True, the smallest cluster is merged even if it is big enough.
     verbose : int, 1
         Verbosity level.
-    
+
     Returns
     -------
     clusters : np.array
@@ -851,7 +893,7 @@ def merge_clusters_until(
     verbose: int = 1,
 ) -> np.array:
     """
-    Merge iteratively the smallest cluster to it's closest cluster 
+    Merge iteratively the smallest cluster to it's closest cluster
     if its size is lower than a given size, until no further merging
     occurs or until a condition is reached.
 
@@ -880,7 +922,7 @@ def merge_clusters_until(
         If True, relabel N clusters between 0 and N-1.
     verbose : int, 1
         Verbosity level.
-    
+
     Returns
     -------
     clusters : np.array

@@ -6,22 +6,22 @@ spatial omic features computed for one or many networks.
 
 from __future__ import annotations
 
+import re
+import warnings
+from functools import partial
+from pathlib import Path
+from typing import TYPE_CHECKING, Callable, Iterable, List, Tuple, Union
+
 import numpy as np
 import pandas as pd
-from pathlib import Path
-from functools import partial
-from scipy.sparse import csr_matrix, eye
-from scipy import stats
-import warnings
-import re
-from typing import List, Tuple, Union, Iterable, Callable
 import tysserand as ty
+from scipy import stats
+from scipy.sparse import csr_matrix, eye
 
 from ._parallel import _call_with_kwarg, _n_parallel_workers, _parallel_map
-from .preprocessing import make_data_index
 from .niches import make_features_SCANIT
+from .preprocessing import make_data_index
 
-from typing import TYPE_CHECKING
 if TYPE_CHECKING:
     from numpy.typing import ArrayLike
 
@@ -35,8 +35,6 @@ __all__ = [
     'aggregate_k_neighbors',
 ]
 
-
-    
 
 def neighbors(A: csr_matrix, n: int) -> np.ndarray:
     """
@@ -146,6 +144,7 @@ class _NASStat:
     func : callable
         Reference function ``func(X_neigh, axis=0)`` used by the per-node loop.
     """
+
     _LINEAR = ('sum', 'count', 'mean', 'var', 'std')
 
     def __init__(self, name, kind, nan, params, func):
@@ -178,8 +177,8 @@ def _nas_nancount(x, axis=0):
 
 
 # scale constants used by scipy.stats.iqr / median_abs_deviation for scale='normal'
-_NAS_IQR_NORMAL_SCALE = 1.3489795003921634   # special.erfinv(0.5) * 2.0 * math.sqrt(2.0)
-_NAS_MAD_NORMAL_SCALE = 0.6744897501960817   # special.ndtri(0.75)
+_NAS_IQR_NORMAL_SCALE = 1.3489795003921634  # special.erfinv(0.5) * 2.0 * math.sqrt(2.0)
+_NAS_MAD_NORMAL_SCALE = 0.6744897501960817  # special.ndtri(0.75)
 _NAS_STR_RE = re.compile(r'^(nan)?(sum|count|mean|std|var|min|max|median|iqr|mad|skew|kurtosis)$')
 _NAS_QUANT_RE = re.compile(r'^(nan)?([pq])(\d+(?:\.\d*)?|\.\d+)$')
 
@@ -201,15 +200,20 @@ def _nas_reference_func(kind, nan, params):
         return partial(np.nanquantile if nan else np.quantile, q=params['q'])
     nan_policy = 'omit' if nan else 'propagate'
     if kind == 'iqr':
-        return partial(stats.iqr, rng=(100 * params['q_lo'], 100 * params['q_hi']),
-                       scale=params['scale'], nan_policy=nan_policy)
+        return partial(
+            stats.iqr,
+            rng=(100 * params['q_lo'], 100 * params['q_hi']),
+            scale=params['scale'],
+            nan_policy=nan_policy,
+        )
     if kind == 'mad':
         return partial(stats.median_abs_deviation, scale=params['scale'], nan_policy=nan_policy)
     if kind == 'skew':
         return partial(stats.skew, bias=params['bias'], nan_policy=nan_policy)
     if kind == 'kurtosis':
-        return partial(stats.kurtosis, fisher=params['fisher'], bias=params['bias'],
-                       nan_policy=nan_policy)
+        return partial(
+            stats.kurtosis, fisher=params['fisher'], bias=params['bias'], nan_policy=nan_policy
+        )
     raise ValueError(f"unknown statistic kind {kind!r}")
 
 
@@ -237,27 +241,41 @@ def _nas_parse_string(s):
         # same arithmetic as np.percentile: q / 100
         q = float(np.true_divide(val, 100)) if pq == 'p' else val
         if not 0 <= q <= 1:
-            raise ValueError(f"statistic {s!r}: percentiles must be in [0, 100], quantiles in [0, 1]")
+            raise ValueError(
+                f"statistic {s!r}: percentiles must be in [0, 100], quantiles in [0, 1]"
+            )
         params = {'q': q}
         return _NASStat(s, 'quantile', nan, params, _nas_reference_func('quantile', nan, params))
     raise ValueError(
         f"unknown statistic {s!r}. Valid names are sum, count, mean, std, var, min, max, "
         "median, iqr, mad, skew, kurtosis, p<percentile> (e.g. 'p90'), q<quantile> "
-        "(e.g. 'q0.25'), each optionally prefixed by 'nan' (e.g. 'nanmean').")
+        "(e.g. 'q0.25'), each optionally prefixed by 'nan' (e.g. 'nanmean')."
+    )
 
 
 def _nas_callable_table():
     """Known numpy / scipy callables mapped to (kind, nan) of their fast kernel."""
     return {
-        np.sum: ('sum', False), np.nansum: ('sum', True),
-        np.mean: ('mean', False), np.nanmean: ('mean', True),
-        np.std: ('std', False), np.nanstd: ('std', True),
-        np.var: ('var', False), np.nanvar: ('var', True),
-        np.min: ('min', False), np.amin: ('min', False), np.nanmin: ('min', True),
-        np.max: ('max', False), np.amax: ('max', False), np.nanmax: ('max', True),
-        np.median: ('median', False), np.nanmedian: ('median', True),
-        np.percentile: ('percentile', False), np.nanpercentile: ('percentile', True),
-        np.quantile: ('quantile', False), np.nanquantile: ('quantile', True),
+        np.sum: ('sum', False),
+        np.nansum: ('sum', True),
+        np.mean: ('mean', False),
+        np.nanmean: ('mean', True),
+        np.std: ('std', False),
+        np.nanstd: ('std', True),
+        np.var: ('var', False),
+        np.nanvar: ('var', True),
+        np.min: ('min', False),
+        np.amin: ('min', False),
+        np.nanmin: ('min', True),
+        np.max: ('max', False),
+        np.amax: ('max', False),
+        np.nanmax: ('max', True),
+        np.median: ('median', False),
+        np.nanmedian: ('median', True),
+        np.percentile: ('percentile', False),
+        np.nanpercentile: ('percentile', True),
+        np.quantile: ('quantile', False),
+        np.nanquantile: ('quantile', True),
         stats.iqr: ('iqr', None),
         stats.median_abs_deviation: ('mad', None),
         stats.skew: ('skew', None),
@@ -294,12 +312,15 @@ def _nas_parse_callable(f):
             else:
                 raise ValueError(
                     f"np.{base.__name__} needs `q`: use e.g. functools.partial(np.{base.__name__}, q=...) "
-                    "or a string like 'p90' / 'q0.9'.")
+                    "or a string like 'p90' / 'q0.9'."
+                )
             if kwargs.pop('method', 'linear') != 'linear':
                 raise _NASUnsupported
             q = np.asarray(q, dtype=float)
             if q.ndim != 0:
-                raise ValueError("only a scalar `q` is supported, pass one statistic per percentile")
+                raise ValueError(
+                    "only a scalar `q` is supported, pass one statistic per percentile"
+                )
             if kind == 'percentile':
                 name = 'p' + _nas_format_number(float(q))
                 q = np.true_divide(q, 100)
@@ -401,16 +422,21 @@ def _nas_linear_stats(Nkf, X, counts, specs, nan_present, out):
     views), one per statistic. Returns a boolean ``(n_nodes,)`` array flagging
     nodes having an all-NaN neighborhood for a nan-statistic.
     """
-    get = _LazyArrays({
-        'S': lambda c: Nkf @ X,
-        'S2': lambda c: Nkf @ (X * X),
-        'valid': lambda c: ~np.isnan(X),
-        'X0': lambda c: np.where(c['valid'], X, 0.0) if nan_present else X,
-        'nS': lambda c: Nkf @ c['X0'] if nan_present else c['S'],
-        'nS2': lambda c: Nkf @ (c['X0'] * c['X0']) if nan_present else c['S2'],
-        'ncnt': lambda c: (Nkf @ c['valid'].astype(float) if nan_present
-                           else np.broadcast_to(counts[:, np.newaxis], X.shape)),
-    }).__getitem__
+    get = _LazyArrays(
+        {
+            'S': lambda c: Nkf @ X,
+            'S2': lambda c: Nkf @ (X * X),
+            'valid': lambda c: ~np.isnan(X),
+            'X0': lambda c: np.where(c['valid'], X, 0.0) if nan_present else X,
+            'nS': lambda c: Nkf @ c['X0'] if nan_present else c['S'],
+            'nS2': lambda c: Nkf @ (c['X0'] * c['X0']) if nan_present else c['S2'],
+            'ncnt': lambda c: (
+                Nkf @ c['valid'].astype(float)
+                if nan_present
+                else np.broadcast_to(counts[:, np.newaxis], X.shape)
+            ),
+        }
+    ).__getitem__
 
     c = counts[:, np.newaxis]
     all_nan = np.zeros(X.shape[0], dtype=bool)
@@ -496,15 +522,18 @@ def _nas_gather_block(G, specs, nan_present):
     the neighbors of the block's ``r``-th node.
     """
     r, l, v = G.shape
-    get = _LazyArrays({
-        'isnan': lambda c: np.isnan(G),
-        'nan_any': lambda c: c['isnan'].any(axis=1),
-        'nvalid': lambda c: l - c['isnan'].sum(axis=1),
-        'sorted': lambda c: np.sort(G, axis=1),  # NaNs last
-        'mean': lambda c: np.mean(G, axis=1),
-        'nanmean': lambda c: (np.where(c['isnan'], 0.0, G).sum(axis=1) / c['nvalid']
-                              if nan_present else c['mean']),
-    }).__getitem__
+    get = _LazyArrays(
+        {
+            'isnan': lambda c: np.isnan(G),
+            'nan_any': lambda c: c['isnan'].any(axis=1),
+            'nvalid': lambda c: l - c['isnan'].sum(axis=1),
+            'sorted': lambda c: np.sort(G, axis=1),  # NaNs last
+            'mean': lambda c: np.mean(G, axis=1),
+            'nanmean': lambda c: (
+                np.where(c['isnan'], 0.0, G).sum(axis=1) / c['nvalid'] if nan_present else c['mean']
+            ),
+        }
+    ).__getitem__
 
     full = np.full((r, v), l)
 
@@ -532,8 +561,9 @@ def _nas_gather_block(G, specs, nan_present):
             elif k == 'quantile':
                 res = _block_quantile(Gs, n, spec.params['q'])
             else:
-                res = (_block_quantile(Gs, n, spec.params['q_hi'])
-                       - _block_quantile(Gs, n, spec.params['q_lo']))
+                res = _block_quantile(Gs, n, spec.params['q_hi']) - _block_quantile(
+                    Gs, n, spec.params['q_lo']
+                )
                 if spec.params['scale'] != 1.0:
                     res = res / spec.params['scale']
             res = propagate(spec, res)
@@ -560,15 +590,20 @@ def _nas_gather_block(G, specs, nan_present):
             del d, d2
             # same zero-variance criterion as scipy
             zero = m2 <= (np.finfo(m2.dtype).resolution * mean) ** 2
-            res = np.where(zero, np.nan, m / m2 ** power)
+            res = np.where(zero, np.nan, m / m2**power)
             if not spec.params['bias']:
                 nf = n.astype(float)
                 if k == 'skew':
-                    corr = np.sqrt((nf - 1.0) * nf) / (nf - 2.0) * m / m2 ** 1.5
+                    corr = np.sqrt((nf - 1.0) * nf) / (nf - 2.0) * m / m2**1.5
                     res = np.where(~zero & (n > 2), corr, res)
                 else:
-                    corr = 1.0 / (nf - 2) / (nf - 3) * ((nf ** 2 - 1.0) * m / m2 ** 2.0
-                                                        - 3 * (nf - 1) ** 2.0) + 3.0
+                    corr = (
+                        1.0
+                        / (nf - 2)
+                        / (nf - 3)
+                        * ((nf**2 - 1.0) * m / m2**2.0 - 3 * (nf - 1) ** 2.0)
+                        + 3.0
+                    )
                     res = np.where(~zero & (n > 3), corr, res)
             if k == 'kurtosis' and spec.params['fisher']:
                 res = res - 3
@@ -603,7 +638,7 @@ def _nas_gather_stats(X, Nk, specs, nan_present, max_memory_mb, out):
         n_arrays += 1  # sorted copy
     if any(s.kind == 'mad' for s in specs):
         n_arrays += 2  # absolute deviations and their sorted copy
-    budget_elems = max(1, int(max_memory_mb * 2 ** 20 / (8 * n_arrays)))
+    budget_elems = max(1, int(max_memory_mb * 2**20 / (8 * n_arrays)))
 
     all_nan = np.zeros(nb_obs, dtype=bool)
     indptr, indices = Nk.indptr, Nk.indices
@@ -612,7 +647,7 @@ def _nas_gather_stats(X, Nk, specs, nan_present, max_memory_mb, out):
         rows = np.flatnonzero(sizes == l)
         step = max(1, budget_elems // (int(l) * max(nb_var, 1)))
         for c0 in range(0, len(rows), step):
-            rws = rows[c0:c0 + step]
+            rws = rows[c0 : c0 + step]
             idx = indices[indptr[rws][:, np.newaxis] + np.arange(l)]
             G = X[idx]  # (len(rws), l, nb_var)
             res, an = _nas_gather_block(G, specs, nan_present)
@@ -623,8 +658,17 @@ def _nas_gather_stats(X, Nk, specs, nan_present, max_memory_mb, out):
     return all_nan
 
 
-def make_features_NAS(X: ArrayLike, A: csr_matrix, order: int = 1, var_names: list[str] | None = None, stat_funcs: str | Callable | Iterable[str | Callable] = 'default',
-                      stat_names: str | Iterable[str] = 'default', var_sep: str = ' ', fast: bool = True, max_memory_mb: float = 512) -> pd.DataFrame:
+def make_features_NAS(
+    X: ArrayLike,
+    A: csr_matrix,
+    order: int = 1,
+    var_names: list[str] | None = None,
+    stat_funcs: str | Callable | Iterable[str | Callable] = 'default',
+    stat_names: str | Iterable[str] = 'default',
+    var_sep: str = ' ',
+    fast: bool = True,
+    max_memory_mb: float = 512,
+) -> pd.DataFrame:
     """
     Compute statistics on variables aggregated across the neighbors (up to a
     given order, including the node itself) of each node in a network.
@@ -752,7 +796,10 @@ def make_features_NAS(X: ArrayLike, A: csr_matrix, order: int = 1, var_names: li
             warnings.warn(
                 "make_features_NAS: no vectorized implementation for statistic(s) "
                 f"{[stat_names[j] for j in slow]} (unknown function or unsupported "
-                "arguments), using the slower per-node loop.", UserWarning, stacklevel=2)
+                "arguments), using the slower per-node loop.",
+                UserWarning,
+                stacklevel=2,
+            )
     else:
         slow = list(range(len(specs)))
     linear = [j for j, s in enumerate(specs) if j not in slow and s.is_linear]
@@ -765,26 +812,38 @@ def make_features_NAS(X: ArrayLike, A: csr_matrix, order: int = 1, var_names: li
         if linear:
             Nkf = Nk.astype(float)
             all_nan |= _nas_linear_stats(
-                Nkf, X, counts, [specs[j] for j in linear], nan_present,
-                out=[nas[:, j * nb_var:(j + 1) * nb_var] for j in linear])
+                Nkf,
+                X,
+                counts,
+                [specs[j] for j in linear],
+                nan_present,
+                out=[nas[:, j * nb_var : (j + 1) * nb_var] for j in linear],
+            )
             del Nkf
         if gather:
             all_nan |= _nas_gather_stats(
-                X, Nk, [specs[j] for j in gather], nan_present, max_memory_mb,
-                out=[nas[:, j * nb_var:(j + 1) * nb_var] for j in gather])
+                X,
+                Nk,
+                [specs[j] for j in gather],
+                nan_present,
+                max_memory_mb,
+                out=[nas[:, j * nb_var : (j + 1) * nb_var] for j in gather],
+            )
     if fast and all_nan.any():
         warnings.warn(
             f"make_features_NAS: {int(all_nan.sum())} node(s) have a neighborhood with only NaN "
             "values for some variable(s); their NaN-ignoring statistics are NaN.",
-            RuntimeWarning, stacklevel=2)
+            RuntimeWarning,
+            stacklevel=2,
+        )
 
     if slow:
         # per-node loop: gather each node's neighborhood from Nk's rows
         for i in range(nb_obs):
-            neigh = Nk.indices[Nk.indptr[i]:Nk.indptr[i + 1]]
+            neigh = Nk.indices[Nk.indptr[i] : Nk.indptr[i + 1]]
             Xn = X[neigh, :]
             for j in slow:
-                nas[i, j * nb_var:(j + 1) * nb_var] = specs[j].func(Xn, axis=0)
+                nas[i, j * nb_var : (j + 1) * nb_var] = specs[j].func(Xn, axis=0)
 
     if var_names is None:
         var_names = [str(i) for i in range(nb_var)]
@@ -797,29 +856,29 @@ def make_features_NAS(X: ArrayLike, A: csr_matrix, order: int = 1, var_names: li
 
 def compute_spatial_omic_features_single_network(
     method: str = 'NAS',
-    net_dir: Union[str, Path] = None,  
-    nodes_dir: Union[str, Path] = None,  
-    edges_dir: Union[str, Path] = None, 
+    net_dir: Union[str, Path] = None,
+    nodes_dir: Union[str, Path] = None,
+    edges_dir: Union[str, Path] = None,
     data_info: List[str] = None,
     extension: str = None,
     read_fct: Callable = None,
     id_level_1: str = None,
-    id_level_2: Union[str, None] = None, 
+    id_level_2: Union[str, None] = None,
     col_coords: Union[Iterable, None] = None,
     attributes_col: Union[Iterable, None] = None,
-    use_attributes: Union[Iterable, None] = None, 
+    use_attributes: Union[Iterable, None] = None,
     make_onehot: bool = False,
-    order: int = 1, 
-    stat_funcs: Union[str, List[Callable]] = 'default', 
-    stat_names: Union[str, List[str]] = 'default', 
+    order: int = 1,
+    stat_funcs: Union[str, List[Callable]] = 'default',
+    stat_names: Union[str, List[str]] = 'default',
     var_sep: str = ' ',
     fast: bool = True,
     max_memory_mb: float = 512,
-    save_intermediate_results: bool = False, 
+    save_intermediate_results: bool = False,
     dir_save_interm: Union[str, Path, None] = None,
     add_sample_info: bool = True,
     verbose: int = 1,
-    ) -> pd.DataFrame:
+) -> pd.DataFrame:
     """
     Compute the spatial omic features for a single network.
 
@@ -827,7 +886,7 @@ def compute_spatial_omic_features_single_network(
     ----------
     method : str = 'NAS'
         Method used to compute features from spatial omic data.
-        Currently implemented methods are 'NAS' for the Neighbors 
+        Currently implemented methods are 'NAS' for the Neighbors
         Aggregation Statistics and 'SCAN-IT'.
     net_dir : Union[str, Path], None
         Directory where network files are stored.
@@ -841,25 +900,25 @@ def compute_spatial_omic_features_single_network(
         Identifier of the first level of the dataset, like
         'patient' or 'chromosome'.
     id_level_2 : Union[str, None], None
-        Identifier of the second level of the dataset, like 
+        Identifier of the second level of the dataset, like
         'sample' or 'locus'.
     col_coords : Union[Iterable, None], None
         Coordinate columns if needed by the spatial omic method.
     attributes_col : Union[Iterable, None], None
         Unique columns storing attributes, like cell types, or
-        list of columns used to aggregate variables. 
+        list of columns used to aggregate variables.
         If None, all columns are used.
     use_attributes : Union[Iterable, None], None
         If provided, subset of variables used for aggregation.
     make_onehot : bool, False
         If True, convert a single column into multiple columns.
-    order : int, 1 
+    order : int, 1
         Maximum order of neighborhoud for aggregation.
     stat_funcs : Union[str, List[Callable]], 'default'
         Statistics used on aggregated data, as strings ('mean', 'max', 'p90',
         'nanmedian', 'mean-max-p90'...) or callables, see :func:`make_features_NAS`.
         If 'default' mean and std are used.
-    stat_names : Union[str, List[str]], 'default' 
+    stat_names : Union[str, List[str]], 'default'
         Names of the statistical functions used on aggregated data.
         If 'default' names are derived from the statistics.
     var_sep : str, ' '
@@ -869,7 +928,7 @@ def compute_spatial_omic_features_single_network(
     max_memory_mb : float, 512
         Memory budget of the chunks of gathered neighborhoods, see
         :func:`make_features_NAS`.
-    save_intermediate_results : bool, False 
+    save_intermediate_results : bool, False
         If True, save results for each network.
     dir_save_interm : Union[str, Path, None], None
         Directory of intermediate results.
@@ -877,7 +936,7 @@ def compute_spatial_omic_features_single_network(
         If True, add sample information to the final NAS table.
     verbose : int, 1
         Level of information displayed.
-    
+
     Returns
     -------
     feats : pd.DataFrame
@@ -909,7 +968,9 @@ def compute_spatial_omic_features_single_network(
     if isinstance(attributes_col, str):
         attributes_col = [attributes_col]
     if make_onehot:
-        assert len(attributes_col) == 1, "`attributes_col` has to be of length 1 to make dummy variables"
+        assert len(attributes_col) == 1, (
+            "`attributes_col` has to be of length 1 to make dummy variables"
+        )
         # categories as strings: integer categories are encoded too, with
         # string column names matching `use_attributes`
         nodes = nodes.join(pd.get_dummies(nodes[attributes_col[0]].astype(str), dtype=int))
@@ -921,71 +982,73 @@ def compute_spatial_omic_features_single_network(
     else:
         # handle missing columns
         if len(attributes_col) == 1:
-           missing_cols = set(use_attributes).difference(
-               str(x) for x in np.unique(nodes[attributes_col[0]]))
+            missing_cols = set(use_attributes).difference(
+                str(x) for x in np.unique(nodes[attributes_col[0]])
+            )
         else:
-           missing_cols = set(use_attributes).difference(np.unique(attributes_col))
+            missing_cols = set(use_attributes).difference(np.unique(attributes_col))
         for col in missing_cols:
             nodes[col] = 0
-    
+
     if method == 'NAS':
         # compute Neighbors Aggregation Statistics
         feats = make_features_NAS(
-            X=nodes[use_attributes].astype(float).values, 
-            A=A, 
-            order=order, 
-            var_names=use_attributes, 
-            stat_funcs=stat_funcs, 
-            stat_names=stat_names, 
+            X=nodes[use_attributes].astype(float).values,
+            A=A,
+            order=order,
+            var_names=use_attributes,
+            stat_funcs=stat_funcs,
+            stat_names=stat_names,
             var_sep=var_sep,
             fast=fast,
-            max_memory_mb=max_memory_mb)
+            max_memory_mb=max_memory_mb,
+        )
     elif method == 'SCAN-IT':
         if col_coords is None:
             col_coords = ['y', 'x']
         feats = make_features_SCANIT(
-            X=nodes[use_attributes].astype(float).values, 
-            A=A, 
-            coords=nodes[col_coords].values, 
-            var_names=use_attributes, 
-            )
+            X=nodes[use_attributes].astype(float).values,
+            A=A,
+            coords=nodes[col_coords].values,
+            var_names=use_attributes,
+        )
     if add_sample_info:
         feats[id_level_1] = data_info[0]
         feats[id_level_2] = data_info[1]
-    
+
     if save_intermediate_results:
         if dir_save_interm is None:
             dir_save_interm = net_dir / '.temp'
         dir_save_interm.mkdir(parents=True, exist_ok=True)
         feats.to_parquet(dir_save_interm / f'{method}_{str_group}.parquet', index=False)
-    
+
     return feats
 
 
 def compute_spatial_omic_features_all_networks(
     method: str = 'NAS',
-    net_dir: Union[str, Path] = None,  
-    nodes_dir: Union[str, Path] = None,  
-    edges_dir: Union[str, Path] = None,  
+    net_dir: Union[str, Path] = None,
+    nodes_dir: Union[str, Path] = None,
+    edges_dir: Union[str, Path] = None,
     attributes_col: Union[str, Iterable, None] = None,
-    use_attributes: Union[Iterable, None] = None,  
+    use_attributes: Union[Iterable, None] = None,
     make_onehot: bool = False,
-    stat_funcs: Union[str, List[Callable]] = 'default', 
-    stat_names: Union[str, List[str]] = 'default', 
-    order: int = 1, 
+    stat_funcs: Union[str, List[Callable]] = 'default',
+    stat_names: Union[str, List[str]] = 'default',
+    order: int = 1,
     fast: bool = True,
     max_memory_mb: float = 512,
     id_level_1: str = 'patient',
     id_level_2: Union[str, None] = 'sample',
     extension: str = 'parquet',
-    data_index: Union[List[Tuple], None]=None,
-    parallel_groups: Union[bool, int, str] = 'max', 
+    data_index: Union[List[Tuple], None] = None,
+    parallel_groups: Union[bool, int, str] = 'max',
     memory_limit: str = 'auto',
-    save_intermediate_results: bool = False, 
+    save_intermediate_results: bool = False,
     dir_save_interm: Union[str, Path, None] = None,
     add_sample_info: bool = True,
     verbose: int = 1,
-    ) -> pd.DataFrame:
+) -> pd.DataFrame:
     """
     Compute the spatial omic features for all
     samples in a batch, cohort or other kind of groups.
@@ -994,13 +1057,13 @@ def compute_spatial_omic_features_all_networks(
     ----------
     method : str = 'NAS'
         Method used to compute features from spatial omic data.
-        Currently implemented methods are 'NAS' for the Neighbors 
+        Currently implemented methods are 'NAS' for the Neighbors
         Aggregation Statistics and 'SCAN-IT'.
     net_dir : Union[str, Path], None
         Directory where network files are stored.
     attributes_col : Union[str, Iterable, None], None
         Unique columns storing attributes, like cell types, or
-        list of columns used to aggregate variables. 
+        list of columns used to aggregate variables.
         If None, all columns are used.
     use_attributes : Union[Iterable, None], None
         If provided, subset of variables used for aggregation.
@@ -1008,9 +1071,9 @@ def compute_spatial_omic_features_all_networks(
         If True, convert a single column into multiple columns.
     stat_funcs : Union[str, List[Callable]], 'default'
         Statistics used on aggregated data, see :func:`make_features_NAS`.
-    stat_names : Union[str, List[str]], 'default' 
+    stat_names : Union[str, List[str]], 'default'
         Names of the statistics, see :func:`make_features_NAS`.
-    order : int, 1 
+    order : int, 1
         Maximum order of neighborhood for aggregation.
     fast : bool, True
         If False, compute NAS with the per-node loop, see :func:`make_features_NAS`.
@@ -1021,15 +1084,15 @@ def compute_spatial_omic_features_all_networks(
         Identifier of the first level of the dataset, like
         'patient' or 'chromosome'.
     id_level_2 : Union[str, None], None
-        Identifier of the second level of the dataset, like 
+        Identifier of the second level of the dataset, like
         'sample' or 'locus'.
     extension : str
         File format of network files.
     data_index : Union[List[Tuple], None], None
         List of identifier IDs of network files.
     parallel_groups : Union[bool, int, str], 'max'
-        Computation is run on a single CPU if False, on the specified 
-        number of CPU if it is an integer, or on the max or max-1 
+        Computation is run on a single CPU if False, on the specified
+        number of CPU if it is an integer, or on the max or max-1
         number of CPUS if it is a string.
     memory_limit : str, 'auto'
         Memory needed by one worker process, like '4GB', used to cap the number
@@ -1037,7 +1100,7 @@ def compute_spatial_omic_features_all_networks(
         ``mosna.WORKER_MEMORY_DEFAULT``, None disables the cap.
         Parallel computation uses joblib's loky workers, which don't re-execute
         the calling script, so no ``if __name__ == '__main__':`` guard is needed.
-    
+
     Returns
     -------
     nas : pd.DataFrame
@@ -1058,27 +1121,25 @@ def compute_spatial_omic_features_all_networks(
             edges_dir = net_dir
     nodes_dir = Path(nodes_dir)
     edges_dir = Path(edges_dir)
-        
-    data_single_level = id_level_2 is None
-    
+
     if isinstance(attributes_col, str):
         attributes_col = [attributes_col]
     if extension == 'parquet':
         read_fct = pd.read_parquet
     elif extension == 'csv':
         read_fct = pd.read_csv
-    
+
     # build index of patients and samples files
     if data_index is None:
         data_index = make_data_index(
             nodes_dir,
             id_level_1,
-            id_level_2, 
+            id_level_2,
             extension,
-            )
-    
+        )
+
     groups_data = []
-    
+
     # redefine defaults values of the network analysis function
     use_compute_sof_single_network = partial(
         compute_spatial_omic_features_single_network,
@@ -1089,7 +1150,7 @@ def compute_spatial_omic_features_all_networks(
         extension=extension,
         read_fct=read_fct,
         attributes_col=attributes_col,
-        use_attributes=use_attributes, 
+        use_attributes=use_attributes,
         make_onehot=make_onehot,
         stat_funcs=stat_funcs,
         stat_names=stat_names,
@@ -1101,26 +1162,47 @@ def compute_spatial_omic_features_all_networks(
         save_intermediate_results=save_intermediate_results,
         dir_save_interm=dir_save_interm,
         add_sample_info=add_sample_info,
-        verbose=0)  # don't display iterations
-    
+        verbose=0,
+    )  # don't display iterations
+
     n_workers = _n_parallel_workers(parallel_groups, len(data_index), memory_limit)
     groups_data = _parallel_map(
         _call_with_kwarg,
         ((use_compute_sof_single_network, 'data_info', data_info) for data_info in data_index),
-        n_workers, desc='data', verbose=verbose, total=len(data_index))
+        n_workers,
+        desc='data',
+        verbose=verbose,
+        total=len(data_index),
+    )
     nas = pd.concat(groups_data, axis=0, ignore_index=n_workers > 1)
 
     return nas
 
 
-def aggregate_k_neighbors(X: ArrayLike, A: csr_matrix, order: int = 1, var_names: list[str] | None = None, stat_funcs: str | Callable | Iterable[str | Callable] = 'default', stat_names: str | Iterable[str] = 'default', var_sep: str = ' ',
-                          fast: bool = True, max_memory_mb: float = 512) -> pd.DataFrame:
+def aggregate_k_neighbors(
+    X: ArrayLike,
+    A: csr_matrix,
+    order: int = 1,
+    var_names: list[str] | None = None,
+    stat_funcs: str | Callable | Iterable[str | Callable] = 'default',
+    stat_names: str | Iterable[str] = 'default',
+    var_sep: str = ' ',
+    fast: bool = True,
+    max_memory_mb: float = 512,
+) -> pd.DataFrame:
     """
     Alias of :func:`make_features_NAS`, kept for backward compatibility. Computes
     statistics on variables aggregated across each node's neighbors (up to
     ``order`` hops, including the node itself) using the CSR adjacency matrix ``A``.
     """
     return make_features_NAS(
-        X, A, order=order, var_names=var_names,
-        stat_funcs=stat_funcs, stat_names=stat_names, var_sep=var_sep,
-        fast=fast, max_memory_mb=max_memory_mb)
+        X,
+        A,
+        order=order,
+        var_names=var_names,
+        stat_funcs=stat_funcs,
+        stat_names=stat_names,
+        var_sep=var_sep,
+        fast=fast,
+        max_memory_mb=max_memory_mb,
+    )

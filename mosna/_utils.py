@@ -15,6 +15,7 @@ def ignore_warnings(*categories):
     Decorator ignoring warnings of the given categories while the decorated
     function runs, without changing the warnings filters of the caller.
     """
+
     def decorator(func):
         @functools.wraps(func)
         def wrapper(*args, **kwargs):
@@ -22,7 +23,9 @@ def ignore_warnings(*categories):
                 for category in categories:
                     warnings.simplefilter('ignore', category)
                 return func(*args, **kwargs)
+
         return wrapper
+
     return decorator
 
 

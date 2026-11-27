@@ -6,26 +6,26 @@ niches.
 from __future__ import annotations
 
 import logging
+from typing import TYPE_CHECKING, Iterable, Tuple, Union
+
+import matplotlib as mpl
+import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
-import matplotlib.pyplot as plt
-import matplotlib as mpl
 import seaborn as sns
-from sklearn.preprocessing import StandardScaler
-from sklearn.decomposition._pca import PCA as PCA_type
-from sklearn.decomposition import PCA
-from typing import Tuple, Union, Iterable
-
-from .niches import make_niches_composition
-from .models import find_DE_markers
 from sklearn import metrics
+from sklearn.decomposition import PCA
+from sklearn.decomposition._pca import PCA as PCA_type
+from sklearn.preprocessing import StandardScaler
 
-from typing import TYPE_CHECKING
+from .models import find_DE_markers
+from .niches import make_niches_composition
+
 if TYPE_CHECKING:
-    from numpy.typing import ArrayLike
-    from matplotlib.colors import Colormap
-    from matplotlib.colors import ListedColormap
     from pathlib import Path
+
+    from matplotlib.colors import Colormap, ListedColormap
+    from numpy.typing import ArrayLike
 
 logger = logging.getLogger(__name__)
 
@@ -44,39 +44,64 @@ __all__ = [
 ]
 
 
-def make_cluster_cmap(labels: ArrayLike, grey_pos: str = 'end', saturated_first: bool = True, as_mpl_cmap: bool = False) -> list[str] | ListedColormap:
+def make_cluster_cmap(
+    labels: ArrayLike,
+    grey_pos: str = 'end',
+    saturated_first: bool = True,
+    as_mpl_cmap: bool = False,
+) -> list[str] | ListedColormap:
     """
     Creates an appropriate colormap for a vector of cluster labels.
-    
+
     Parameters
     ----------
     labels : array_like
         The labels of multiple clustered points
     grey_pos: str
         Where to put the grey color for the noise
-    
+
     Returns
     -------
     cmap : matplotlib colormap object
         A correct colormap
-    
+
     Examples
     --------
     >>> my_cmap = make_cluster_cmap(labels=np.array([-1,3,5,2,4,1,3,-1,4,2,5]))
-    """    
+    """
 
-    cmap = ['#1F77B4', '#FF7F0E',  '#2CA02C', '#D62728', '#9467BD',
-            '#8C564B', '#17BECF', '#E377C2', '#BCBD22', '#7F7F7F']
+    cmap = [
+        '#1F77B4',
+        '#FF7F0E',
+        '#2CA02C',
+        '#D62728',
+        '#9467BD',
+        '#8C564B',
+        '#17BECF',
+        '#E377C2',
+        '#BCBD22',
+        '#7F7F7F',
+    ]
     if grey_pos == 'start':
         cmap[0], cmap[-1] = cmap[-1], cmap[0]
     if len(labels) > 10:
-        cmap_next = ['#AEC7E8', '#FFBB78', '#98DF8A', '#FF9896', '#C5B0D5',
-                      '#C49C94', '#9EDAE5', '#F7B6D2', '#DBDB8D', '#C7C7C7']
+        cmap_next = [
+            '#AEC7E8',
+            '#FFBB78',
+            '#98DF8A',
+            '#FF9896',
+            '#C5B0D5',
+            '#C49C94',
+            '#9EDAE5',
+            '#F7B6D2',
+            '#DBDB8D',
+            '#C7C7C7',
+        ]
         if grey_pos == 'start':
             cmap_next[0], cmap_next[-1] = cmap_next[-1], cmap_next[0]
         # select as few as lowly saturated colors as possible
         if len(labels) < 20:
-            cmap_next = cmap_next[:len(labels)-10]
+            cmap_next = cmap_next[: len(labels) - 10]
         if saturated_first:
             cmap = cmap + cmap_next
         else:
@@ -88,13 +113,21 @@ def make_cluster_cmap(labels: ArrayLike, grey_pos: str = 'end', saturated_first:
     if as_mpl_cmap:
         # TODO: check if hex convert to tuple of size 3
         from matplotlib.colors import ListedColormap
+
         cmap = ListedColormap(cmap)
-    
+
     return cmap
 
 
-def plot_niches_composition(counts: pd.DataFrame | None = None, var: ArrayLike | None = None, niches: ArrayLike | None = None, var_label: str = 'variable', normalize: str = 'total',
-                            figsize: tuple[float, float] | None = None, ax: plt.Axes | None = None) -> plt.Axes:
+def plot_niches_composition(
+    counts: pd.DataFrame | None = None,
+    var: ArrayLike | None = None,
+    niches: ArrayLike | None = None,
+    var_label: str = 'variable',
+    normalize: str = 'total',
+    figsize: tuple[float, float] | None = None,
+    ax: plt.Axes | None = None,
+) -> plt.Axes:
     """
     Make a matrix plot of cell types composition of niches.
 
@@ -108,12 +141,20 @@ def plot_niches_composition(counts: pd.DataFrame | None = None, var: ArrayLike |
 
     if ax is None:
         _, ax = plt.subplots(figsize=figsize)
-    ax = sns.heatmap(counts, linewidths=.5, cmap=sns.color_palette("Blues", as_cmap=True),
-                     xticklabels=True, yticklabels=True, ax=ax)
+    ax = sns.heatmap(
+        counts,
+        linewidths=0.5,
+        cmap=sns.color_palette("Blues", as_cmap=True),
+        xticklabels=True,
+        yticklabels=True,
+        ax=ax,
+    )
     return ax
 
 
-def plot_niches_histogram(niches: ArrayLike, ax: plt.Axes | None = None, figsize: tuple[float, float] | None = None) -> plt.Axes:
+def plot_niches_histogram(
+    niches: ArrayLike, ax: plt.Axes | None = None, figsize: tuple[float, float] | None = None
+) -> plt.Axes:
     """Bar plot of the number of cells per niche, returns the Axes."""
     if ax is None:
         fig, ax = plt.subplots(figsize=figsize)
@@ -142,7 +183,7 @@ def plot_pca(
     legend_opt: dict = 'auto',
     show_grid: bool = True,
     ax: plt.Axes = None,
-    ) -> tuple[plt.Figure, plt.Axes, PCA, np.ndarray]:
+) -> tuple[plt.Figure, plt.Axes, PCA, np.ndarray]:
     """
     Perform Principal Components Analysis and plot observations in
     reduced dimensions and variables' contributions.
@@ -170,7 +211,7 @@ def plot_pca(
     groups : Iterable = None
         Observations' classes.
     group_colors : str = None
-        If no group label is provided, a single color or an array of 
+        If no group label is provided, a single color or an array of
         colors, one for each observation.
     groups_color_mapper : dict = None
         Dictionnary mapping each class to a color.
@@ -225,15 +266,14 @@ def plot_pca(
     ys = score[:, 1]
     n_var = coeff.shape[0]
     if scale_coords:
-        scalex = 1.0/(xs.max() - xs.min())
-        scaley = 1.0/(ys.max() - ys.min())
+        scalex = 1.0 / (xs.max() - xs.min())
+        scaley = 1.0 / (ys.max() - ys.min())
     else:
         scalex = 1.0
         scaley = 1.0
 
     if groups is not None:
         uniq_groups = np.unique(groups)
-        nb_clust = len(uniq_groups)
 
         if groups_color_mapper is None:
             # choose colormap
@@ -245,7 +285,7 @@ def plot_pca(
     else:
         if group_colors is None:
             group_colors = 'royalblue'
-            
+
     if ax is None:
         fig, ax = plt.subplots(figsize=figsize)
     else:
@@ -253,9 +293,13 @@ def plot_pca(
     if groups is not None:
         for group_id in np.unique(groups):
             select = groups == group_id
-            ax.scatter(score[select, 0]*scalex, score[select, 1]*scaley,
-                       c=groups_color_mapper[group_id], marker='.',
-                       label=group_id)
+            ax.scatter(
+                score[select, 0] * scalex,
+                score[select, 1] * scaley,
+                c=groups_color_mapper[group_id],
+                marker='.',
+                label=group_id,
+            )
         if legend:
             if legend_opt is None:
                 ax.legend()
@@ -264,12 +308,19 @@ def plot_pca(
                     legend_opt = {'loc': 'center left', 'bbox_to_anchor': (1.05, 0.5)}
                 ax.legend(**legend_opt)
     else:
-        ax.scatter(score[:, 0]*scalex, score[:, 1]*scaley, c=group_colors, marker='.')
+        ax.scatter(score[:, 0] * scalex, score[:, 1] * scaley, c=group_colors, marker='.')
 
     if show_var_names:
         for i in range(n_var):
-            ax.arrow(0, 0, coeff[i,0], coeff[i,1], color='r', alpha=0.5)
-            ax.text(coeff[i,0]* 1.15, coeff[i,1] * 1.15, use_cols[i], color = 'g', ha = 'center', va = 'center')
+            ax.arrow(0, 0, coeff[i, 0], coeff[i, 1], color='r', alpha=0.5)
+            ax.text(
+                coeff[i, 0] * 1.15,
+                coeff[i, 1] * 1.15,
+                use_cols[i],
+                color='g',
+                ha='center',
+                va='center',
+            )
     ax.set_xlabel(f"PC1 ({explained_var[0]:.1f}%)")
     ax.set_ylabel(f"PC2 ({explained_var[1]:.1f}%)")
     if show_grid:
@@ -278,32 +329,32 @@ def plot_pca(
 
 
 def plot_distrib_groups(
-    data: pd.DataFrame, 
-    group_var: str, 
+    data: pd.DataFrame,
+    group_var: str,
     groups: Iterable | None = None,
-    pval_data: pd.DataFrame | str | None = None, 
-    pval_col: str = 'pval_corr', 
-    pval_thresh: float = 0.05, 
+    pval_data: pd.DataFrame | str | None = None,
+    pval_col: str = 'pval_corr',
+    pval_thresh: float = 0.05,
     test: str = 'Mann-Whitney',
-    max_cols: int = -1, 
+    max_cols: int = -1,
     n_cols: int | None = None,
-    exclude_vars: list[str] | None = None, 
-    id_vars: list[str] | None = None, 
-    var_name: str = 'variable', 
-    value_name: str = 'value', 
+    exclude_vars: list[str] | None = None,
+    id_vars: list[str] | None = None,
+    var_name: str = 'variable',
+    value_name: str = 'value',
     group_names: dict | None = None,
-    multi_ind_to_col: bool = False, 
+    multi_ind_to_col: bool = False,
     scale_data: bool = False,
     showfliers: bool = False,
-    figsize: tuple[float, float] = (20, 6), 
-    fontsize: float = 20, 
-    orientation: float = 30, 
-    palette: str | list = 'red_green', # or Set2
+    figsize: tuple[float, float] = (20, 6),
+    fontsize: float = 20,
+    orientation: float = 30,
+    palette: str | list = 'red_green',  # or Set2
     legend_opt: dict | None = None,
     ax: plt.Axes | None = None,
-    plot_type: str = 'boxplot', 
+    plot_type: str = 'boxplot',
     add_points: bool = True,
-    ):
+):
     """
     Plot the distribution of variables by groups.
     """
@@ -321,7 +372,9 @@ def plot_distrib_groups(
                 data[group_var] = data[group_var].cat.add_categories("other")
                 data.loc[select, group_var] = 'other'
                 data[group_var] = data[group_var].cat.remove_unused_categories()
-            pval_data = find_DE_markers(data, groups[0], groups[1], group_var=group_var, composed_order=0, test=test)
+            pval_data = find_DE_markers(
+                data, groups[0], groups[1], group_var=group_var, composed_order=0, test=test
+            )
         nb_vars = np.sum(pval_data[pval_col] <= pval_thresh)
         logger.info(f'There are {nb_vars} significant variables in `{pval_col}`')
         if n_cols is not None:
@@ -331,14 +384,16 @@ def plot_distrib_groups(
                 nb_vars = len(pval_data)
             if max_cols > 0:
                 nb_vars = min(nb_vars, max_cols)
-        marker_vars = pval_data.sort_values(by=pval_col, ascending=True).head(nb_vars).index.tolist()
+        marker_vars = (
+            pval_data.sort_values(by=pval_col, ascending=True).head(nb_vars).index.tolist()
+        )
     else:
         marker_vars = data.columns.tolist()
         if max_cols > 0:
             marker_vars = marker_vars[:max_cols]
     # filter variable_names if exclude_vars was given
     if group_var in data.columns:
-        gp_in_cols = [group_var] # exclude column of groups anyway
+        gp_in_cols = [group_var]  # exclude column of groups anyway
         if exclude_vars is None:
             exclude_vars = [group_var]
         else:
@@ -347,7 +402,7 @@ def plot_distrib_groups(
         gp_in_cols = []
     if exclude_vars is not None:
         marker_vars = [x for x in marker_vars if x not in exclude_vars]
-    
+
     # TODO: utility function to put id variables in multi-index into columns if not already in cols
     wide = data.loc[:, gp_in_cols + marker_vars]
     if id_vars is None:
@@ -364,11 +419,8 @@ def plot_distrib_groups(
         wide.loc[:, marker_vars] = StandardScaler().fit_transform(wide.loc[:, marker_vars])
 
     long = pd.melt(
-        wide, 
-        id_vars=id_vars, 
-        value_vars=marker_vars,
-        var_name=var_name, 
-        value_name=value_name)
+        wide, id_vars=id_vars, value_vars=marker_vars, var_name=var_name, value_name=value_name
+    )
     select = np.isfinite(long[value_name])
     long = long.loc[select, :]
 
@@ -382,23 +434,40 @@ def plot_distrib_groups(
         split = True
     else:
         split = False
-    
+
     # manage colors
     if palette is not None:
         if isinstance(palette, str) and palette == 'red_green':
             palette = ['#F8766D', '#009E73']
             # else palette is the standard name of a palette
-    
+
     # TODO: display variables on different axes if the have very differents ranges
     if plot_type == 'boxplot':
-        sns.boxplot(x=var_name, y=value_name, hue=group_var, 
-                    data=long, palette=palette, ax=ax, showfliers=showfliers);
+        sns.boxplot(
+            x=var_name,
+            y=value_name,
+            hue=group_var,
+            data=long,
+            palette=palette,
+            ax=ax,
+            showfliers=showfliers,
+        )
     elif plot_type == 'violinplot':
-        sns.violinplot(x=var_name, y=value_name, hue=group_var, 
-                       data=long, palette=palette, split=split, ax=ax);
+        sns.violinplot(
+            x=var_name, y=value_name, hue=group_var, data=long, palette=palette, split=split, ax=ax
+        )
     if add_points:
-        sns.stripplot(long, x=var_name, y=value_name, hue=group_var,
-                      dodge=True, size=4, palette='dark:.3', legend=None, ax=ax)
+        sns.stripplot(
+            long,
+            x=var_name,
+            y=value_name,
+            hue=group_var,
+            dodge=True,
+            size=4,
+            palette='dark:.3',
+            legend=None,
+            ax=ax,
+        )
     ax.tick_params(axis='x', labelrotation=orientation, labelsize=fontsize)
     for label in ax.get_xticklabels():
         label.set_horizontalalignment('right')
@@ -422,32 +491,32 @@ def plot_distrib_groups(
 
 
 def plot_heatmap(
-    data: pd.DataFrame, 
-    obs_labels: str | None = None, 
-    group_var: str | None = None, 
-    groups: Iterable | None = None, 
+    data: pd.DataFrame,
+    obs_labels: str | None = None,
+    group_var: str | None = None,
+    groups: Iterable | None = None,
     group_names: dict | None = None,
-    use_col: list[str] | None = None, 
-    skip_cols: list[str] | None = None, 
-    z_score: int | None = 1, 
-    drop_unique: bool = True, 
-    cmap: str | Colormap | None = None, 
-    center: float | None = None, 
-    row_cluster: bool = True, 
+    use_col: list[str] | None = None,
+    skip_cols: list[str] | None = None,
+    z_score: int | None = 1,
+    drop_unique: bool = True,
+    cmap: str | Colormap | None = None,
+    center: float | None = None,
+    row_cluster: bool = True,
     col_cluster: bool = True,
-    palette: str | list = 'red_green', 
-    figsize: tuple[float, float] = (10, 10), 
-    fontsize: float = 10, 
-    colors_ratio: float = 0.03, 
-    dendrogram_ratio: float = 0.2, 
+    palette: str | list = 'red_green',
+    figsize: tuple[float, float] = (10, 10),
+    fontsize: float = 10,
+    colors_ratio: float = 0.03,
+    dendrogram_ratio: float = 0.2,
     cbar_kws: dict | None = None,
     cbar_pos: tuple[float, float, float, float] = (0.02, 0.8, 0.05, 0.18),
     legend_opt: dict | None = None,
     legend_markersize: float = 15,
-    xlabels_rotation: float = 30, 
-    ax: plt.Axes | None = None, 
+    xlabels_rotation: float = 30,
+    ax: plt.Axes | None = None,
     return_data: bool = False,
-    ):
+):
     """
     Paameters
     ---------
@@ -490,7 +559,7 @@ def plot_heatmap(
 
     if group_var is not None:
         if groups is None:
-            groups = data[group_var].unique()        
+            groups = data[group_var].unique()
         # select desired groups
         data = data.query(f'{group_var} in @groups')
         # make lut group <--> color
@@ -513,19 +582,34 @@ def plot_heatmap(
         else:
             cmap = sns.light_palette("#C25539", as_cmap=True)
             center = None
-    g = sns.clustermap(data, z_score=z_score, figsize=figsize, 
-                       row_colors=colors, cmap=cmap, center=center,
-                       row_cluster=row_cluster, col_cluster=col_cluster,
-                       colors_ratio=colors_ratio, dendrogram_ratio=dendrogram_ratio,
-                       cbar_pos=cbar_pos, cbar_kws=cbar_kws)
-    g.ax_heatmap.set_xticklabels(g.ax_heatmap.get_xticklabels(), rotation=xlabels_rotation, ha='right', fontsize=fontsize);
-    g.ax_heatmap.set_yticklabels(g.ax_heatmap.get_yticklabels(), fontsize=fontsize);
+    g = sns.clustermap(
+        data,
+        z_score=z_score,
+        figsize=figsize,
+        row_colors=colors,
+        cmap=cmap,
+        center=center,
+        row_cluster=row_cluster,
+        col_cluster=col_cluster,
+        colors_ratio=colors_ratio,
+        dendrogram_ratio=dendrogram_ratio,
+        cbar_pos=cbar_pos,
+        cbar_kws=cbar_kws,
+    )
+    g.ax_heatmap.set_xticklabels(
+        g.ax_heatmap.get_xticklabels(), rotation=xlabels_rotation, ha='right', fontsize=fontsize
+    )
+    g.ax_heatmap.set_yticklabels(g.ax_heatmap.get_yticklabels(), fontsize=fontsize)
 
     if colors is not None:
         all_markers = []
         all_labels = []
         for key, val in lut.items():
-            all_markers.append(mpl.lines.Line2D([], [], marker="s", markersize=legend_markersize, linewidth=0, color=val))
+            all_markers.append(
+                mpl.lines.Line2D(
+                    [], [], marker="s", markersize=legend_markersize, linewidth=0, color=val
+                )
+            )
             all_labels.append(key)
         if group_names is not None:
             all_labels = [group_names[x] for x in all_labels]
@@ -534,14 +618,21 @@ def plot_heatmap(
         g.ax_heatmap.legend(all_markers, all_labels, **legend_opt)
 
     if hasattr(g, 'ax_row_colors') and colors is not None:
-        g.ax_row_colors.set_xticklabels(g.ax_row_colors.get_xticklabels(), rotation=xlabels_rotation, ha='right', fontsize=fontsize);
+        g.ax_row_colors.set_xticklabels(
+            g.ax_row_colors.get_xticklabels(),
+            rotation=xlabels_rotation,
+            ha='right',
+            fontsize=fontsize,
+        )
     if return_data:
         return g, data
     else:
         return g
 
 
-def color_val_inf(val: float, thresh: float = 0.05, col: str = 'green', col_back: str = 'white') -> str:
+def color_val_inf(
+    val: float, thresh: float = 0.05, col: str = 'green', col_back: str = 'white'
+) -> str:
     """
     Takes a scalar and returns a string with
     the css property `'color: green'` for values
@@ -551,21 +642,22 @@ def color_val_inf(val: float, thresh: float = 0.05, col: str = 'green', col_back
     return 'color: %s' % color
 
 
-def plot_clusters(embed_viz: np.ndarray, 
-                  cluster_labels: np.ndarray | None = None, 
-                  save_dir: str | Path | None = None, 
-                  cluster_params: dict | None = None, 
-                  extra_str: str = '', 
-                  show_id: bool = True,
-                  legend: bool = True, 
-                  legend_opt: dict | None = None,
-                  sort_legend: bool = True,
-                  cluster_colors: dict | ArrayLike | None = None,
-                  aspect: str = 'equal',
-                  return_cmap: bool = False, 
-                  figsize: tuple[float, float] = (10,10),
-                  ax: plt.Axes | None = None,
-                  ):
+def plot_clusters(
+    embed_viz: np.ndarray,
+    cluster_labels: np.ndarray | None = None,
+    save_dir: str | Path | None = None,
+    cluster_params: dict | None = None,
+    extra_str: str = '',
+    show_id: bool = True,
+    legend: bool = True,
+    legend_opt: dict | None = None,
+    sort_legend: bool = True,
+    cluster_colors: dict | ArrayLike | None = None,
+    aspect: str = 'equal',
+    return_cmap: bool = False,
+    figsize: tuple[float, float] = (10, 10),
+    ax: plt.Axes | None = None,
+):
     """
     Plots clustered data on its 2D projection.
 
@@ -583,14 +675,13 @@ def plot_clusters(embed_viz: np.ndarray,
     extra_str : str
         Additional string to add in the file name to indicate manual curation
         of clustering for instance.
-    
+
     Returns
     -------
     fig, ax : matplotlib figure objects.
     """
 
     if cluster_labels is not None:
-        nb_clust = cluster_labels.max()
         uniq_clusters = pd.Series(cluster_labels).value_counts().index
         if cluster_colors is None:
             # choose colormap
@@ -605,9 +696,13 @@ def plot_clusters(embed_viz: np.ndarray,
     if cluster_labels is not None:
         for clust_id in uniq_clusters:
             select = cluster_labels == clust_id
-            ax.scatter(embed_viz[select, 0], embed_viz[select, 1],
-                       c=cluster_colors[clust_id], marker='.',
-                       label=clust_id)
+            ax.scatter(
+                embed_viz[select, 0],
+                embed_viz[select, 1],
+                c=cluster_colors[clust_id],
+                marker='.',
+                label=clust_id,
+            )
         if legend:
             if legend_opt is None:
                 legend_opt = {}
@@ -636,8 +731,10 @@ def plot_clusters(embed_viz: np.ndarray,
         if cluster_params is None:
             str_params = ''
         else:
-            str_params = '_' + '_'.join([str(key) + '-' + str(val) for key, val in cluster_params.items()])
-        figname =  f'cluster_labels{str_params}{extra_str}.png'
+            str_params = '_' + '_'.join(
+                [str(key) + '-' + str(val) for key, val in cluster_params.items()]
+            )
+        figname = f'cluster_labels{str_params}{extra_str}.png'
         ax.get_figure().savefig(save_dir / figname, dpi=150)
 
     if return_cmap:
@@ -645,7 +742,13 @@ def plot_clusters(embed_viz: np.ndarray,
     return ax
 
 
-def plot_coefficients(coef: pd.DataFrame, n_max: int = 20, title: str | None = None, ax: plt.Axes | None = None, figsize: tuple[float, float] | None = None) -> tuple[plt.Figure, plt.Axes]:
+def plot_coefficients(
+    coef: pd.DataFrame,
+    n_max: int = 20,
+    title: str | None = None,
+    ax: plt.Axes | None = None,
+    figsize: tuple[float, float] | None = None,
+) -> tuple[plt.Figure, plt.Axes]:
     """
     Bar plot of the largest coefficients of a linear model.
 
@@ -677,7 +780,7 @@ def plot_coefficients(coef: pd.DataFrame, n_max: int = 20, title: str | None = N
     else:
         fig = ax.get_figure()
     coef.loc[labels, 'coef'].to_frame().plot.bar(ax=ax, color='#a6a6a6', legend=False)
-    ax.hlines(y=0, xmin=0, xmax=nb_coef_plot-1, colors='gray', linestyles='dashed')
+    ax.hlines(y=0, xmin=0, xmax=nb_coef_plot - 1, colors='gray', linestyles='dashed')
     ax.set_xticks(np.arange(nb_coef_plot))
     ax.set_xticklabels(labels, rotation=45, ha='right')
     ax.set_xlabel('variables')
@@ -687,7 +790,14 @@ def plot_coefficients(coef: pd.DataFrame, n_max: int = 20, title: str | None = N
     return fig, ax
 
 
-def plot_roc_curve(y_true: ArrayLike, y_score: ArrayLike, title: str | None = None, display_nsamples: bool = True, ax: plt.Axes | None = None, figsize: tuple[float, float] = (8, 8)) -> tuple[plt.Figure, plt.Axes]:
+def plot_roc_curve(
+    y_true: ArrayLike,
+    y_score: ArrayLike,
+    title: str | None = None,
+    display_nsamples: bool = True,
+    ax: plt.Axes | None = None,
+    figsize: tuple[float, float] = (8, 8),
+) -> tuple[plt.Figure, plt.Axes]:
     """
     Plot the ROC curve of binary predictions.
 
@@ -725,7 +835,13 @@ def plot_roc_curve(y_true: ArrayLike, y_score: ArrayLike, title: str | None = No
     return fig, ax
 
 
-def plot_confusion_matrix(y_true: ArrayLike, y_pred: ArrayLike, threshold: float | None = None, ax: plt.Axes | None = None, figsize: tuple[float, float] = (4, 4)) -> tuple[plt.Figure, plt.Axes]:
+def plot_confusion_matrix(
+    y_true: ArrayLike,
+    y_pred: ArrayLike,
+    threshold: float | None = None,
+    ax: plt.Axes | None = None,
+    figsize: tuple[float, float] = (4, 4),
+) -> tuple[plt.Figure, plt.Axes]:
     """
     Plot the confusion matrix of binary predictions.
 
@@ -749,9 +865,15 @@ def plot_confusion_matrix(y_true: ArrayLike, y_pred: ArrayLike, threshold: float
         fig, ax = plt.subplots(figsize=figsize)
     else:
         fig = ax.get_figure()
-    sns.heatmap(cm, annot=True, fmt='d', cmap='Blues',
-                xticklabels=['Pred 0', 'Pred 1'],
-                yticklabels=['True 0', 'True 1'], ax=ax)
+    sns.heatmap(
+        cm,
+        annot=True,
+        fmt='d',
+        cmap='Blues',
+        xticklabels=['Pred 0', 'Pred 1'],
+        yticklabels=['True 0', 'True 1'],
+        ax=ax,
+    )
     ax.set_xlabel('Predicted')
     ax.set_ylabel('Actual')
     if threshold is None:

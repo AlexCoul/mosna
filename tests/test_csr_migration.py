@@ -5,12 +5,13 @@ edge-list semantics (mixing matrix / assortativity) and the documented NAS
 behaviour (network construction, conversion and IO are tested in tysserand).
 They use the *local* tysserand source and stub the few heavy optional
 dependencies that are not needed here."""
+
 import numpy as np
 import pandas as pd
 import pytest
+import tysserand as ty
 from scipy.sparse import csr_matrix
 
-import tysserand as ty
 import mosna as mm
 
 assert hasattr(ty, "vectors_to_csr"), "local tysserand source not picked up"
@@ -35,9 +36,16 @@ def old_mixing_matrix(nodes, pairs, attributes, normalized=True, double_diag=Tru
     return M
 
 
-@pytest.mark.parametrize("maker", [mm.make_triangonal_net, mm.make_trigonal_net,
-                                   mm.make_P_net, mm.make_high_assort_net,
-                                   mm.make_high_disassort_net])
+@pytest.mark.parametrize(
+    "maker",
+    [
+        mm.make_triangonal_net,
+        mm.make_trigonal_net,
+        mm.make_P_net,
+        mm.make_high_assort_net,
+        mm.make_high_disassort_net,
+    ],
+)
 def test_makers_return_csr(maker):
     nodes, A = maker()
     assert isinstance(A, csr_matrix)
@@ -46,8 +54,10 @@ def test_makers_return_csr(maker):
     assert (A != A.T).nnz == 0
 
 
-@pytest.mark.parametrize("maker", [mm.make_high_assort_net, mm.make_high_disassort_net,
-                                   mm.make_trigonal_net, mm.make_P_net])
+@pytest.mark.parametrize(
+    "maker",
+    [mm.make_high_assort_net, mm.make_high_disassort_net, mm.make_trigonal_net, mm.make_P_net],
+)
 def test_mixing_matrix_parity(maker):
     nodes, A = maker()
     attrs = ['a', 'b', 'c']
@@ -55,7 +65,9 @@ def test_mixing_matrix_parity(maker):
     for normalized in (True, False):
         for double_diag in (True, False):
             new = mm.mixing_matrix(nodes, A, attrs, normalized=normalized, double_diag=double_diag)
-            ref = old_mixing_matrix(nodes, pairs, attrs, normalized=normalized, double_diag=double_diag)
+            ref = old_mixing_matrix(
+                nodes, pairs, attrs, normalized=normalized, double_diag=double_diag
+            )
             assert np.allclose(new, ref), (maker.__name__, normalized, double_diag)
 
 
@@ -72,13 +84,19 @@ def test_make_features_NAS_docstring_example():
     x = np.arange(5)
     X = x[np.newaxis, :] + x[:, np.newaxis] * 10
     A = ty.vectors_to_csr(np.array([[0, 1], [2, 3], [3, 4]]), n_nodes=5)
-    nas = mm.make_features_NAS(X, A, stat_funcs=[np.mean, np.max],
-                               stat_names=['mean', 'max'], var_sep=' - ')
-    expected = np.array([[5, 6, 7, 8, 9, 10, 11, 12, 13, 14],
-                         [5, 6, 7, 8, 9, 10, 11, 12, 13, 14],
-                         [25, 26, 27, 28, 29, 30, 31, 32, 33, 34],
-                         [30, 31, 32, 33, 34, 40, 41, 42, 43, 44],
-                         [35, 36, 37, 38, 39, 40, 41, 42, 43, 44]], dtype=float)
+    nas = mm.make_features_NAS(
+        X, A, stat_funcs=[np.mean, np.max], stat_names=['mean', 'max'], var_sep=' - '
+    )
+    expected = np.array(
+        [
+            [5, 6, 7, 8, 9, 10, 11, 12, 13, 14],
+            [5, 6, 7, 8, 9, 10, 11, 12, 13, 14],
+            [25, 26, 27, 28, 29, 30, 31, 32, 33, 34],
+            [30, 31, 32, 33, 34, 40, 41, 42, 43, 44],
+            [35, 36, 37, 38, 39, 40, 41, 42, 43, 44],
+        ],
+        dtype=float,
+    )
     assert np.allclose(nas.values, expected)
 
 
@@ -108,15 +126,18 @@ def test_neighbors_csr():
 def test_randomized_mixmat_shapes():
     nodes, A = mm.make_high_assort_net()
     attrs = ['a', 'b', 'c']
-    mixmat_rand, assort_rand = mm.randomized_mixmat(nodes, A, attrs, n_shuffle=5, parallel=False, verbose=0)
+    mixmat_rand, assort_rand = mm.randomized_mixmat(
+        nodes, A, attrs, n_shuffle=5, parallel=False, verbose=0
+    )
     assert mixmat_rand.shape == (5, 3, 3)
     assert assort_rand.shape == (5,)
 
 
 def test_sample_assort_mixmat_runs():
     nodes, A = mm.make_high_assort_net()
-    stats = mm.sample_assort_mixmat(nodes, A, ['a', 'b', 'c'], sample_id='s1',
-                                    n_shuffle=10, parallel=False, verbose=0)
+    stats = mm.sample_assort_mixmat(
+        nodes, A, ['a', 'b', 'c'], sample_id='s1', n_shuffle=10, parallel=False, verbose=0
+    )
     assert stats.shape[0] == 1
     assert float(stats['# total'].iloc[0]) == len(nodes)
 
@@ -125,8 +146,9 @@ def test_randomized_mixmat_random_state():
     nodes, A = mm.make_high_assort_net()
     attrs = ['a', 'b', 'c']
     state = np.random.get_state()
-    run = lambda rs: mm.randomized_mixmat(nodes, A, attrs, n_shuffle=5, parallel=False,
-                                          random_state=rs, verbose=0)[0]
+    run = lambda rs: mm.randomized_mixmat(
+        nodes, A, attrs, n_shuffle=5, parallel=False, random_state=rs, verbose=0
+    )[0]
     np.testing.assert_array_equal(run(3), run(3))
     assert not np.array_equal(run(3), run(4))
     # numpy's global random state is left untouched

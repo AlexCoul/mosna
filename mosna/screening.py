@@ -7,24 +7,25 @@ from __future__ import annotations
 import logging
 from dataclasses import dataclass, field
 from itertools import product
+from pathlib import Path
+from typing import Iterable, Union
+
+import colorcet as cc
+import matplotlib as mpl
+import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
-import matplotlib.pyplot as plt
-import matplotlib as mpl
 import seaborn as sns
-from pathlib import Path
-from sklearn.preprocessing import StandardScaler
-from tqdm import tqdm
+import tysserand as ty
 from sklearn.model_selection import GridSearchCV, KFold
 from sklearn.pipeline import make_pipeline
-import colorcet as cc
-from typing import Union, Iterable
-import tysserand as ty
+from sklearn.preprocessing import StandardScaler
+from tqdm import tqdm
 
-from .niches import get_clusterer, make_niches_composition
 from .models import logistic_regression
-from .survival import surv_col_to_numpy
+from .niches import get_clusterer, make_niches_composition
 from .plotting import plot_heatmap
+from .survival import surv_col_to_numpy
 
 logger = logging.getLogger(__name__)
 
@@ -49,8 +50,8 @@ def screen_nas_parameters(
     drop_nan: bool = True,
     split_train_test: bool = True,
     cv_train: int = 5,
-    cv_adapt: bool = True, 
-    cv_max:int = 10, 
+    cv_adapt: bool = True,
+    cv_max: int = 10,
     min_cluster_pred: int = 2,
     max_cluster_pred: int = 200,
     min_score_plot: float = 0.85,
@@ -72,7 +73,7 @@ def screen_nas_parameters(
     show_progress: bool = False,
     n_jobs_gridsearch: int = -1,
     verbose: int = 1,
-    ) -> pd.DataFrame | None:
+) -> pd.DataFrame | None:
     """
     Perform grid-search for hyperparameters of the NAS pipeline.
 
@@ -129,29 +130,51 @@ def screen_nas_parameters(
         logger.warning('To search for the best NAS models, please provide `var_aggreg`.')
         return
     if var_aggreg_samples_info is None:
-        logger.warning('To search for the best NAS models, please provide `var_aggreg_samples_info`.')
+        logger.warning(
+            'To search for the best NAS models, please provide `var_aggreg_samples_info`.'
+        )
         return
 
     grid = _ScreeningGrid.from_args(
-        iter_reducer_type, iter_dim_clust, iter_n_neighbors, iter_metric,
-        iter_clusterer_type, iter_normalize, clust_size_params, iter_k_cluster)
+        iter_reducer_type,
+        iter_dim_clust,
+        iter_n_neighbors,
+        iter_metric,
+        iter_clusterer_type,
+        iter_normalize,
+        clust_size_params,
+        iter_k_cluster,
+    )
     all_cluster_params = list(grid.cluster_params())
     if show_progress:
         all_cluster_params = tqdm(all_cluster_params, leave=False)
     model_params = dict(
-        group_col=group_col, var_label=var_label, duration_col=duration_col, event_col=event_col,
-        split_train_test=split_train_test, cv_train=cv_train, cv_adapt=cv_adapt, cv_max=cv_max,
-        n_jobs_gridsearch=n_jobs_gridsearch, verbose=verbose,
+        group_col=group_col,
+        var_label=var_label,
+        duration_col=duration_col,
+        event_col=event_col,
+        split_train_test=split_train_test,
+        cv_train=cv_train,
+        cv_adapt=cv_adapt,
+        cv_max=cv_max,
+        n_jobs_gridsearch=n_jobs_gridsearch,
+        verbose=verbose,
     )
-    plot_params = dict(plot_heatmap=plot_heatmap, plot_alphas=plot_alphas,
-                       plot_best_model_coefs=plot_best_model_coefs, min_score_plot=min_score_plot)
+    plot_params = dict(
+        plot_heatmap=plot_heatmap,
+        plot_alphas=plot_alphas,
+        plot_best_model_coefs=plot_best_model_coefs,
+        min_score_plot=min_score_plot,
+    )
 
     all_models = []
     for cluster_params, clust_size_param in all_cluster_params:
         str_cluster = '_'.join([str(key) + '-' + str(val) for key, val in cluster_params.items()])
         if verbose > 1:
             logger.info(str_cluster)
-        niches, cluster_dir, _, _ = get_clusterer(var_aggreg, sof_dir, verbose=verbose, **cluster_params)
+        niches, cluster_dir, _, _ = get_clusterer(
+            var_aggreg, sof_dir, verbose=verbose, **cluster_params
+        )
         n_clusters = len(np.unique(niches))
         if n_clusters < min_cluster_pred:
             continue
@@ -168,20 +191,45 @@ def screen_nas_parameters(
                     if verbose > 2:
                         logger.info(f'compute {results_path.stem}')
                     df_surv, exo_vars = _niches_composition_table(
-                        status_pred, var_aggreg_samples_info, niches, predict_key,
-                        var_label, normalize, drop_nan)
+                        status_pred,
+                        var_aggreg_samples_info,
+                        niches,
+                        predict_key,
+                        var_label,
+                        normalize,
+                        drop_nan,
+                    )
                     figures_dir = None
                     if plot_heatmap or plot_alphas or plot_best_model_coefs:
                         figures_dir = _figures_dir(dir_save_interm, cluster_dir)
                     if pred_type == 'binary':
-                        results = _screen_binary_model(df_surv, exo_vars, str_params, figures_dir,
-                                                       **model_params, **plot_params)
+                        results = _screen_binary_model(
+                            df_surv,
+                            exo_vars,
+                            str_params,
+                            figures_dir,
+                            **model_params,
+                            **plot_params,
+                        )
                     else:
-                        results = _screen_survival_model(df_surv, exo_vars, str_params, figures_dir,
-                                                         **model_params, **plot_params)
-                new_model = [cluster_params['dim_clust'], cluster_params['n_neighbors'], cluster_params['metric'],
-                             cluster_params['clusterer_type'], cluster_params['k_cluster'],
-                             clust_size_param, n_clusters, normalize] + list(results.values())
+                        results = _screen_survival_model(
+                            df_surv,
+                            exo_vars,
+                            str_params,
+                            figures_dir,
+                            **model_params,
+                            **plot_params,
+                        )
+                new_model = [
+                    cluster_params['dim_clust'],
+                    cluster_params['n_neighbors'],
+                    cluster_params['metric'],
+                    cluster_params['clusterer_type'],
+                    cluster_params['k_cluster'],
+                    clust_size_param,
+                    n_clusters,
+                    normalize,
+                ] + list(results.values())
                 new_model = pd.DataFrame(data=np.array(new_model).reshape((1, -1)), columns=columns)
                 new_model = new_model.astype(col_types)
                 new_model.to_parquet(results_path)
@@ -195,17 +243,25 @@ def screen_nas_parameters(
 
 # ------ helpers of screen_nas_parameters ------
 
-_L1_RATIOS = [.1, .5, .7, .9, .95, .99, 1]
+_L1_RATIOS = [0.1, 0.5, 0.7, 0.9, 0.95, 0.99, 1]
 _MIN_ALPHA = 0.001
 # results of a model, in the order of the screening table columns, before training
 _NAN_RESULTS = {
-    'binary': {'l1_ratio': np.nan, 'alpha': np.nan, 'score_roc_auc': np.nan,
-               'score_ap': np.nan, 'score_mcc': np.nan},
+    'binary': {
+        'l1_ratio': np.nan,
+        'alpha': np.nan,
+        'score_roc_auc': np.nan,
+        'score_ap': np.nan,
+        'score_mcc': np.nan,
+    },
     'survival': {'l1_ratio': np.nan, 'alpha': np.nan, 'n_coeffs': np.nan, 'score': np.nan},
 }
 _DEFAULT_CLUST_SIZE_PARAMS = {
     'spectral': {'clust_size_param_name': 'n_clusters', 'iter_clust_size_param': range(3, 20)},
-    'leiden': {'clust_size_param_name': 'resolution', 'iter_clust_size_param': [0.1, 0.03, 0.01, 0.003, 0.001]},
+    'leiden': {
+        'clust_size_param_name': 'resolution',
+        'iter_clust_size_param': [0.1, 0.03, 0.01, 0.003, 0.001],
+    },
     'hdbscan': {'clust_size_param_name': 'min_cluster_size', 'iter_clust_size_param': [50, 200]},
     'ecg': {'clust_size_param_name': 'ecg_ensemble_size', 'iter_clust_size_param': [5, 10, 15, 20]},
     'gmm': {'clust_size_param_name': 'n_clusters', 'iter_clust_size_param': range(3, 20)},
@@ -216,22 +272,41 @@ _DEFAULT_CLUST_SIZE_PARAMS = {
 class _ScreeningGrid:
     """Grid of dimensionality reduction, clustering and normalization
     parameters screened by :func:`screen_nas_parameters`."""
+
     reducer_type: list = field(default_factory=lambda: ['umap'])
     dim_clust: list = field(default_factory=lambda: [2, 3, 4, 5])
     n_neighbors: list = field(default_factory=lambda: [15, 45, 75, 100, 200])
     metric: list = field(default_factory=lambda: ['manhattan', 'euclidean', 'cosine'])
-    clusterer_type: list = field(default_factory=lambda: ['hdbscan', 'spectral', 'ecg', 'leiden', 'gmm'])
+    clusterer_type: list = field(
+        default_factory=lambda: ['hdbscan', 'spectral', 'ecg', 'leiden', 'gmm']
+    )
     normalize: list = field(default_factory=lambda: ['total', 'niche', 'obs', 'clr', 'niche&obs'])
     clust_size_params: dict = field(default_factory=lambda: dict(_DEFAULT_CLUST_SIZE_PARAMS))
     k_cluster: list = None  # defaults to n_neighbors
 
     @classmethod
-    def from_args(cls, reducer_type, dim_clust, n_neighbors, metric, clusterer_type,
-                  normalize, clust_size_params, k_cluster):
+    def from_args(
+        cls,
+        reducer_type,
+        dim_clust,
+        n_neighbors,
+        metric,
+        clusterer_type,
+        normalize,
+        clust_size_params,
+        k_cluster,
+    ):
         """Grid from the ``iter_*`` arguments, None values take the defaults."""
-        args = dict(reducer_type=reducer_type, dim_clust=dim_clust, n_neighbors=n_neighbors,
-                    metric=metric, clusterer_type=clusterer_type, normalize=normalize,
-                    clust_size_params=clust_size_params, k_cluster=k_cluster)
+        args = dict(
+            reducer_type=reducer_type,
+            dim_clust=dim_clust,
+            n_neighbors=n_neighbors,
+            metric=metric,
+            clusterer_type=clusterer_type,
+            normalize=normalize,
+            clust_size_params=clust_size_params,
+            k_cluster=k_cluster,
+        )
         return cls(**{key: val for key, val in args.items() if val is not None})
 
     def cluster_params(self):
@@ -240,7 +315,9 @@ class _ScreeningGrid:
         k_cluster = self.n_neighbors if self.k_cluster is None else self.k_cluster
         for reducer_type in self.reducer_type:
             dim_clusts = [0] if reducer_type == 'none' else self.dim_clust
-            for dim_clust, n_neighbors, metric in product(dim_clusts, self.n_neighbors, self.metric):
+            for dim_clust, n_neighbors, metric in product(
+                dim_clusts, self.n_neighbors, self.metric
+            ):
                 # avoid clustering given more neighbors than what was used for dim reduction
                 k_cluster_used = [x for x in k_cluster if x <= n_neighbors]
                 for k_clust, clusterer_type in product(k_cluster_used, self.clusterer_type):
@@ -272,7 +349,7 @@ def _screening_columns(pred_type):
         'normalize': 'category',
         'l1_ratio': float,
         'alpha': float,
-        }
+    }
     if pred_type == 'binary':
         col_types.update({'score_roc_auc': float, 'score_ap': float, 'score_mcc': float})
     else:
@@ -302,12 +379,14 @@ def _load_screening_results(dir_save_interm, aggregated_path, col_types, verbose
     return all_models
 
 
-def _niches_composition_table(status_pred, var_aggreg_samples_info, niches, predict_key,
-                              var_label, normalize, drop_nan):
+def _niches_composition_table(
+    status_pred, var_aggreg_samples_info, niches, predict_key, var_label, normalize, drop_nan
+):
     """Clinical data joined with the niches composition of each sample or
     patient, and the names of the composition variables."""
-    counts = make_niches_composition(var_aggreg_samples_info[predict_key], niches,
-                                     var_label=var_label, normalize=normalize)
+    counts = make_niches_composition(
+        var_aggreg_samples_info[predict_key], niches, var_label=var_label, normalize=normalize
+    )
     counts.index = counts.index.astype(status_pred.index.dtype)
     exo_vars = counts.columns.astype(str).tolist()
     df_surv = pd.concat([status_pred, counts], axis=1, join='inner').fillna(0)
@@ -318,9 +397,22 @@ def _niches_composition_table(status_pred, var_aggreg_samples_info, niches, pred
     return df_surv, exo_vars
 
 
-def _screen_binary_model(df_surv, exo_vars, str_params, figures_dir, group_col, var_label,
-                         split_train_test, cv_train, cv_adapt, cv_max, plot_heatmap,
-                         min_score_plot, verbose, **kwargs):
+def _screen_binary_model(
+    df_surv,
+    exo_vars,
+    str_params,
+    figures_dir,
+    group_col,
+    var_label,
+    split_train_test,
+    cv_train,
+    cv_adapt,
+    cv_max,
+    plot_heatmap,
+    min_score_plot,
+    verbose,
+    **kwargs,
+):
     """Train logistic regressions of a binary response on the niches
     composition, returns the hyperparameters and scores of the best one."""
     models = logistic_regression(
@@ -335,17 +427,27 @@ def _screen_binary_model(df_surv, exo_vars, str_params, figures_dir, group_col, 
         split_train_test=split_train_test,
         compare_null_model=False,
         verbose=0,
-        )
-    scores = {metric: np.nanmax([model['score'][metric] for model in models.values()])
-              for metric in ['ROC AUC', 'AP', 'MCC']}
+    )
+    scores = {
+        metric: np.nanmax([model['score'][metric] for model in models.values()])
+        for metric in ['ROC AUC', 'AP', 'MCC']
+    }
     if verbose > 2:
         for metric, score in scores.items():
             logger.info(f'score {metric}: {score:.3f}')
-    best_model = list(models.values())[np.argmax([model['score']['ROC AUC'] for model in models.values()])]
+    best_model = list(models.values())[
+        np.argmax([model['score']['ROC AUC'] for model in models.values()])
+    ]
 
     if plot_heatmap and scores['ROC AUC'] >= min_score_plot:
-        _save_screening_heatmaps(df_surv[exo_vars + [group_col]].reset_index(), var_label,
-                                 group_col, figures_dir, str_params, scores['ROC AUC'])
+        _save_screening_heatmaps(
+            df_surv[exo_vars + [group_col]].reset_index(),
+            var_label,
+            group_col,
+            figures_dir,
+            str_params,
+            scores['ROC AUC'],
+        )
     return {
         'l1_ratio': best_model['model'].l1_ratio_[0],
         'alpha': best_model['model'].C_[0],
@@ -370,7 +472,7 @@ def _save_screening_heatmaps(data, var_label, group_col, figures_dir, str_params
                 figsize=(10, 10),
                 z_score=z_score,
                 cmap=sns.color_palette("Reds", as_cmap=True),
-                )
+            )
         except (ValueError, FloatingPointError) as e:
             logger.warning(f'heatmap {figname} failed: {e}')
             continue
@@ -378,8 +480,19 @@ def _save_screening_heatmaps(data, var_label, group_col, figures_dir, str_params
         plt.close(g.figure)
 
 
-def _screen_survival_model(df_surv, exo_vars, str_params, figures_dir, duration_col, event_col,
-                           n_jobs_gridsearch, plot_alphas, plot_best_model_coefs, verbose, **kwargs):
+def _screen_survival_model(
+    df_surv,
+    exo_vars,
+    str_params,
+    figures_dir,
+    duration_col,
+    event_col,
+    n_jobs_gridsearch,
+    plot_alphas,
+    plot_best_model_coefs,
+    verbose,
+    **kwargs,
+):
     """Train Coxnet survival models on the niches composition, returns the
     hyperparameters, number of non-null coefficients and concordance index
     of the best one."""
@@ -395,8 +508,10 @@ def _screen_survival_model(df_surv, exo_vars, str_params, figures_dir, duration_
         if verbose > 1:
             logger.info(f'l1_ratio: {l1_ratio}')
         try:
-            coxnet_pipe = make_pipeline(StandardScaler(), CoxnetSurvivalAnalysis(
-                l1_ratio=l1_ratio, alpha_min_ratio=_MIN_ALPHA, max_iter=100))
+            coxnet_pipe = make_pipeline(
+                StandardScaler(),
+                CoxnetSurvivalAnalysis(l1_ratio=l1_ratio, alpha_min_ratio=_MIN_ALPHA, max_iter=100),
+            )
             coxnet_pipe.fit(Xt, y)
             estimated_alphas = coxnet_pipe.named_steps["coxnetsurvivalanalysis"].alphas_
 
@@ -422,19 +537,26 @@ def _screen_survival_model(df_surv, exo_vars, str_params, figures_dir, duration_
     best_model = models[best_score_id]
     best_coefs = pd.DataFrame(best_model.coef_, index=Xt.columns, columns=["coefficient"])
     non_zero_coefs = best_coefs.query("coefficient != 0")
-    results.update({
-        'l1_ratio': best_model.l1_ratio,
-        'alpha': best_model.alphas[0],
-        'n_coeffs': len(non_zero_coefs),
-        # concordance index right-censored
-        'score': scores[best_score_id],
-    })
+    results.update(
+        {
+            'l1_ratio': best_model.l1_ratio,
+            'alpha': best_model.alphas[0],
+            'n_coeffs': len(non_zero_coefs),
+            # concordance index right-censored
+            'score': scores[best_score_id],
+        }
+    )
     if plot_alphas:
-        _save_coxnet_alphas_plot(all_cv_results[best_score_id], results['alpha'],
-                                 figures_dir / f"alphas_{str_params}.jpg")
+        _save_coxnet_alphas_plot(
+            all_cv_results[best_score_id],
+            results['alpha'],
+            figures_dir / f"alphas_{str_params}.jpg",
+        )
     if plot_best_model_coefs:
         title = f"l1_ratio: {results['l1_ratio']}  alpha: {results['alpha']:.3g}  score: {results['score']:.3g}"
-        _save_coxnet_coefs_plot(non_zero_coefs, title, figures_dir / f"coefficients_{str_params}.jpg")
+        _save_coxnet_coefs_plot(
+            non_zero_coefs, title, figures_dir / f"coefficients_{str_params}.jpg"
+        )
     return results
 
 
@@ -475,9 +597,25 @@ def _figures_dir(dir_save_interm, cluster_dir):
     return dir_save_figures
 
 
-def plot_screened_parameters(obj: pd.DataFrame, cell_pos_cols: list[str], cell_type_col: str, orders: Iterable[int], dim_clusts: Iterable[int], processed_dir: Path,
-                             min_cluster_sizes: Iterable[float], filter_samples: Iterable[str] | None = None, all_edges: str | None = None, sampling: bool | float = False, var_type: str | None = None, 
-                             n_neighbors: int = 70, downsample: bool = False, aggreg_dir: str | Path | None = None, load_dir: str | Path | None = None, save_dir: str | Path | None = None, opt_str: str = '') -> None:
+def plot_screened_parameters(
+    obj: pd.DataFrame,
+    cell_pos_cols: list[str],
+    cell_type_col: str,
+    orders: Iterable[int],
+    dim_clusts: Iterable[int],
+    processed_dir: Path,
+    min_cluster_sizes: Iterable[float],
+    filter_samples: Iterable[str] | None = None,
+    all_edges: str | None = None,
+    sampling: bool | float = False,
+    var_type: str | None = None,
+    n_neighbors: int = 70,
+    downsample: bool = False,
+    aggreg_dir: str | Path | None = None,
+    load_dir: str | Path | None = None,
+    save_dir: str | Path | None = None,
+    opt_str: str = '',
+) -> None:
     """
     Save, for each screened NAS / HDBSCAN parameters, the histogram of
     clusters and a summary plot of each sample (spatial map of phenotypes and
@@ -490,14 +628,16 @@ def plot_screened_parameters(obj: pd.DataFrame, cell_pos_cols: list[str], cell_t
     """
 
     # from skimage import color
-    import colorcet as cc
-  
+
     if var_type is None:
         var_type = 'markers'
     if aggreg_dir is None:
         aggreg_dir = processed_dir / "nas"
     if load_dir is None:
-        load_dir = aggreg_dir / f"screening_dim_reduc_clustering_nas_on-{var_type}{opt_str}_n_neighbors-{n_neighbors}_downsample-{downsample}"
+        load_dir = (
+            aggreg_dir
+            / f"screening_dim_reduc_clustering_nas_on-{var_type}{opt_str}_n_neighbors-{n_neighbors}_downsample-{downsample}"
+        )
     if save_dir is None:
         save_dir = load_dir
 
@@ -535,7 +675,7 @@ def plot_screened_parameters(obj: pd.DataFrame, cell_pos_cols: list[str], cell_t
                 title = f"Clusters histogram - on {var_type} - order {order} - dim_clust {dim_clust} - min_cluster_size {min_cluster_size}"
                 fig.savefig(str(save_dir / title) + '.png', bbox_inches='tight', facecolor='white')
                 plt.close(fig)
-                
+
                 # make a cohort-wide cmap
                 hdbs_cmap = cc.palette["glasbey_category10"]
                 # make color mapper
@@ -560,7 +700,9 @@ def plot_screened_parameters(obj: pd.DataFrame, cell_pos_cols: list[str], cell_t
 
                             # load nodes and build the CSR adjacency matrix
                             if isinstance(all_edges, str):
-                                file_path = processed_dir / all_edges / f'edges_sample-{filename}.csv'
+                                file_path = (
+                                    processed_dir / all_edges / f'edges_sample-{filename}.csv'
+                                )
                                 pairs = pd.read_csv(file_path, dtype=int).values
                                 A = ty.vectors_to_csr(pairs, n_nodes=int(select.sum()))
                             else:
@@ -571,32 +713,55 @@ def plot_screened_parameters(obj: pd.DataFrame, cell_pos_cols: list[str], cell_t
                             coords = obj.loc[select, ['x', 'y']].values
 
                             # Big summary plot
-                            fig, ax = plt.subplots(1, 4, figsize=(int(7*4)+1, 7), tight_layout=False)
+                            fig, ax = plt.subplots(
+                                1, 4, figsize=(int(7 * 4) + 1, 7), tight_layout=False
+                            )
                             i = 0
-                            ty.plot_network(coords, A, labels=obj.loc[select, 'ClusterName'], cmap_nodes=palette, marker=plots_marker, size_nodes=size_points, ax=ax[0])
-                            ax[i].set_title('Spatial map of phenotypes', fontsize=14);
+                            ty.plot_network(
+                                coords,
+                                A,
+                                labels=obj.loc[select, 'ClusterName'],
+                                cmap_nodes=palette,
+                                marker=plots_marker,
+                                size_nodes=size_points,
+                                ax=ax[0],
+                            )
+                            ax[i].set_title('Spatial map of phenotypes', fontsize=14)
 
                             i += 1
-                            ax[i].scatter(coords[:, 0], coords[:, 1], c=labels_colors[select], marker=plots_marker, s=size_points)
-                            ax[i].set_title('Spatial map of detected areas', fontsize=14);
+                            ax[i].scatter(
+                                coords[:, 0],
+                                coords[:, 1],
+                                c=labels_colors[select],
+                                marker=plots_marker,
+                                s=size_points,
+                            )
+                            ax[i].set_title('Spatial map of detected areas', fontsize=14)
                             ax[i].set_aspect('equal')
 
                             i += 1
-                            ax[i].scatter(embed_viz[select, 0], embed_viz[select, 1], c=labels_colors[select], s=5);
-                            ax[i].set_title("HDBSCAN clustering on NAS", fontsize=14);
+                            ax[i].scatter(
+                                embed_viz[select, 0],
+                                embed_viz[select, 1],
+                                c=labels_colors[select],
+                                s=5,
+                            )
+                            ax[i].set_title("HDBSCAN clustering on NAS", fontsize=14)
                             ax[i].set_aspect('equal')
 
                             i += 1
-                            ax[i].scatter(embed_viz[:, 0], embed_viz[:, 1], c=labels_colors);
-                            ax[i].set_title("HDBSCAN clustering on NAS of all samples", fontsize=14);
+                            ax[i].scatter(embed_viz[:, 0], embed_viz[:, 1], c=labels_colors)
+                            ax[i].set_title("HDBSCAN clustering on NAS of all samples", fontsize=14)
                             ax[i].set_aspect('equal')
-                            
+
                             # make plot limits equal
-                            ax[i-1].set_xlim(ax[i].get_xlim())
-                            ax[i-1].set_ylim(ax[i].get_ylim())
+                            ax[i - 1].set_xlim(ax[i].get_xlim())
+                            ax[i - 1].set_ylim(ax[i].get_ylim())
 
-                            suptitle = f"Spatial omics data and detected areas - mean and std - order {order} - dim_clust {dim_clust} - min_cluster_size {min_cluster_size} - sample {sample} - file {filename}";
+                            suptitle = f"Spatial omics data and detected areas - mean and std - order {order} - dim_clust {dim_clust} - min_cluster_size {min_cluster_size} - sample {sample} - file {filename}"
                             fig.suptitle(suptitle, fontsize=18)
 
-                            fig.savefig(save_dir / suptitle, bbox_inches='tight', facecolor='white', dpi=200)
+                            fig.savefig(
+                                save_dir / suptitle, bbox_inches='tight', facecolor='white', dpi=200
+                            )
                             plt.close(fig)

@@ -1,7 +1,9 @@
 """Shared test setup: stub the heavy optional dependencies that mosna imports at
 module load but that the tests do not need."""
+
 import sys
 import types
+
 
 def _stub(name, **attrs):
     mod = types.ModuleType(name)

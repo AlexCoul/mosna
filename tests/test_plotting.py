@@ -1,6 +1,8 @@
 """Plotting functions draw on the axes they are given, return their figures
 and never call ``plt.show``; model fitting doesn't display figures."""
+
 import matplotlib
+
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 import numpy as np
@@ -14,6 +16,7 @@ import mosna as mm
 def no_show(monkeypatch):
     def fail(*args, **kwargs):
         raise AssertionError("plt.show() was called")
+
     monkeypatch.setattr(plt, "show", fail)
     yield
     plt.close("all")
@@ -70,13 +73,25 @@ def test_model_plots(binary_data):
 
 def test_logistic_regression_returns_figures(binary_data, tmp_path):
     models = mm.logistic_regression(
-        binary_data, y_name='response', col_drop=[], l1_ratios_list=[['default', [0.5]]],
-        plot_coefs=True, save_plot_coefs=True, plot_ROC_curve=True, save_ROC_curve=True,
-        plot_confusion_matrix=True, save_confusion_matrix=False, compare_null_model=False,
-        dir_save=tmp_path, verbose=0)
+        binary_data,
+        y_name='response',
+        col_drop=[],
+        l1_ratios_list=[['default', [0.5]]],
+        plot_coefs=True,
+        save_plot_coefs=True,
+        plot_ROC_curve=True,
+        save_ROC_curve=True,
+        plot_confusion_matrix=True,
+        save_confusion_matrix=False,
+        compare_null_model=False,
+        dir_save=tmp_path,
+        verbose=0,
+    )
     figures = models['default']['figures']
     assert set(figures) == {'coefficients', 'ROC_curve', 'confusion_matrix'}
     assert all(isinstance(f, plt.Figure) for f in figures.values())
     saved = sorted(p.name for p in tmp_path.iterdir())
-    assert saved == ['logistic_regression_ROC_curve_grid-default.jpg',
-                     'logistic_regression_coefficients_grid-default.jpg']
+    assert saved == [
+        'logistic_regression_ROC_curve_grid-default.jpg',
+        'logistic_regression_coefficients_grid-default.jpg',
+    ]

@@ -1,0 +1,70 @@
+name: CI
+
+on:
+  push:
+    branches: [main, develop, wip-codex]
+  pull_request:
+  workflow_dispatch:
+  # catch API drift of tysserand's develop branch even without mosna changes
+  schedule:
+    - cron: "0 4 * * 1"
+
+# torch (pulled by torchgmm) and its CUDA wheels weigh ~7 GB: the tests stub
+# torchgmm, so they are not installed
+env:
+  SKIP_TORCH: >-
+    --no-install-package torch --no-install-package torchgmm
+    --no-install-package pytorch-lightning --no-install-package torchmetrics
+    --no-install-package triton --no-install-package cuda-bindings
+    --no-install-package nvidia-cublas-cu12 --no-install-package nvidia-cuda-cupti-cu12
+    --no-install-package nvidia-cuda-nvrtc-cu12 --no-install-package nvidia-cuda-runtime-cu12
+    --no-install-package nvidia-cudnn-cu12 --no-install-package nvidia-cufft-cu12
+    --no-install-package nvidia-cufile-cu12 --no-install-package nvidia-curand-cu12
+    --no-install-package nvidia-cusolver-cu12 --no-install-package nvidia-cusparse-cu12
+    --no-install-package nvidia-cusparselt-cu12 --no-install-package nvidia-nccl-cu12
+    --no-install-package nvidia-nvjitlink-cu12 --no-install-package nvidia-nvshmem-cu12
+    --no-install-package nvidia-nvtx-cu12
+
+jobs:
+  lint:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+      - name: Lint
+        run: uv run --only-group dev ruff check .
+      - name: Format
+        run: uv run --only-group dev ruff format --check .
+
+  tests:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ["3.10", "3.12"]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+        with:
+          python-version: ${{ matrix.python-version }}
+          enable-cache: true
+      - name: Install
+        run: uv sync --locked --group dev $SKIP_TORCH
+      - name: Install tysserand from its develop branch
+        # the lockfile pins a commit of tysserand's develop branch: test
+        # against its latest commit to catch API changes early
+        run: uv pip install --reinstall-package tysserand "tysserand @ git+https://github.com/VeraPancaldiLab/tysserand@develop"
+      - name: Tests
+        run: uv run --no-sync pytest -q tests
+
+  docs:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+        with:
+          enable-cache: true
+      - name: Install
+        run: uv sync --locked --only-group docs
+      - name: Build the API documentation
+        run: uv run --no-sync mkdocs build --strict

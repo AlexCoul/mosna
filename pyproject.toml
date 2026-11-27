@@ -67,7 +67,11 @@ gpu = [
 all = ["mosna[notebooks,viz,extras]"]
 
 [dependency-groups]
-dev = ["pytest"]
+dev = [
+    "pre-commit>=4.6.2",
+    "pytest",
+    "ruff>=0.17.6",
+]
 docs = [
     "mkdocs<2",
     "mkdocs-material>=9.7.7",
@@ -98,3 +102,26 @@ explicit = true
 # Old torch / pytorch-lightning (pulled by torchgmm) import `pkg_resources`,
 # removed from recent setuptools: force versions that don't.
 constraint-dependencies = ["torch>=2.4", "pytorch-lightning>=2.5"]
+
+[tool.ruff]
+line-length = 100
+extend-exclude = ["examples", "_wip", "build"]
+
+[tool.ruff.format]
+# keep the existing mix of quotes instead of rewriting every string
+quote-style = "preserve"
+
+[tool.ruff.lint]
+# pyflakes, pycodestyle errors, bugbear and sorted imports
+select = ["E4", "E7", "E9", "F", "B", "I"]
+# zip(strict=...) everywhere would be noise; short names like `l` are used in loops
+ignore = ["B905", "E741"]
+
+[tool.ruff.lint.per-file-ignores]
+# the package namespace re-exports the public API of submodules
+"*/__init__.py" = ["F401", "F403"]
+"mosna/mosna.py" = ["F401", "F403"]
+"tests/*" = ["E731"]
+
+[tool.ruff.lint.isort]
+known-first-party = ["mosna"]

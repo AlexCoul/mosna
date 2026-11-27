@@ -14,12 +14,13 @@ also carry fully hand-written mean/std arrays. Neighborhoods include the node
 itself, and for directed (asymmetric) networks row ``i`` aggregates over its
 out-neighbors (non-zero entries of ``A[i, :]``). ``std`` is the population std
 (ddof=0)."""
+
 import numpy as np
 import pandas as pd
 import pytest
+import tysserand as ty
 from scipy.sparse import csr_matrix
 
-import tysserand as ty
 import mosna as mm
 
 VAR_NAMES = ['c_id', 'c_bits', 'c_dup', 'c_const']
@@ -28,7 +29,7 @@ CONST = 7.0
 
 def make_X(n):
     idx = np.arange(n, dtype=float)
-    return np.column_stack([idx, 2.0 ** idx, idx, np.full(n, CONST)])
+    return np.column_stack([idx, 2.0**idx, idx, np.full(n, CONST)])
 
 
 def undirected(edges, n):
@@ -68,22 +69,17 @@ NEIGHBORHOODS = {
     ('empty', 1): SELF4,
     ('empty', 2): SELF4,
     ('empty', 5): SELF4,
-
     ('line', 0): {0: [0], 1: [1], 2: [2], 3: [3], 4: [4]},
     ('line', 1): {0: [0, 1], 1: [0, 1, 2], 2: [1, 2, 3], 3: [2, 3, 4], 4: [3, 4]},
     ('line', 2): {0: [0, 1, 2], 1: [0, 1, 2, 3], 2: ALL5, 3: [1, 2, 3, 4], 4: [2, 3, 4]},
     ('line', 3): {0: [0, 1, 2, 3], 1: ALL5, 2: ALL5, 3: ALL5, 4: [1, 2, 3, 4]},
     ('line', 4): {0: ALL5, 1: ALL5, 2: ALL5, 3: ALL5, 4: ALL5},
-
     ('star', 1): {0: ALL5, 1: [0, 1], 2: [0, 2], 3: [0, 3], 4: [0, 4]},
     ('star', 2): {0: ALL5, 1: ALL5, 2: ALL5, 3: ALL5, 4: ALL5},
-
     ('components', 1): {0: [0, 1, 2], 1: [0, 1, 2], 2: [0, 1, 2], 3: [3, 4], 4: [3, 4], 5: [5]},
     ('components', 2): {0: [0, 1, 2], 1: [0, 1, 2], 2: [0, 1, 2], 3: [3, 4], 4: [3, 4], 5: [5]},
-
     ('ring', 1): {0: [4, 0, 1], 1: [0, 1, 2], 2: [1, 2, 3], 3: [2, 3, 4], 4: [3, 4, 0]},
     ('ring', 2): {0: ALL5, 1: ALL5, 2: ALL5, 3: ALL5, 4: ALL5},
-
     ('directed_line', 1): {0: [0, 1], 1: [1, 2], 2: [2, 3], 3: [3]},
     ('directed_line', 2): {0: [0, 1, 2], 1: [1, 2, 3], 2: [2, 3], 3: [3]},
 }
@@ -95,8 +91,9 @@ STAT_NAMES = ['mean', 'std', 'sum', 'max', 'min']
 
 
 def nas(X, A, order, funcs=STAT_FUNCS, names=STAT_NAMES, **kwargs):
-    return mm.make_features_NAS(X, A, order=order, var_names=VAR_NAMES,
-                                stat_funcs=funcs, stat_names=names, **kwargs)
+    return mm.make_features_NAS(
+        X, A, order=order, var_names=VAR_NAMES, stat_funcs=funcs, stat_names=names, **kwargs
+    )
 
 
 def block(df, stat):
@@ -106,9 +103,12 @@ def block(df, stat):
 
 def reference(X, neighborhoods, funcs=STAT_FUNCS):
     """Plain numpy statistics over hand-written neighborhoods."""
-    return np.vstack([
-        np.concatenate([f(X[neighborhoods[i]], axis=0) for f in funcs])
-        for i in range(len(neighborhoods))])
+    return np.vstack(
+        [
+            np.concatenate([f(X[neighborhoods[i]], axis=0) for f in funcs])
+            for i in range(len(neighborhoods))
+        ]
+    )
 
 
 # ----------------------------------------------------------------------------
@@ -155,10 +155,13 @@ def test_fast_path_matches_gather_path(case):
     A = NETWORKS[net]
     X = make_X(A.shape[0])
     fast = nas(X, A, order, funcs=[np.mean, np.std], names=['mean', 'std']).values
-    slow = nas(X, A, order,
-               funcs=[lambda x, axis: np.mean(x, axis=axis),
-                      lambda x, axis: np.std(x, axis=axis)],
-               names=['mean', 'std']).values
+    slow = nas(
+        X,
+        A,
+        order,
+        funcs=[lambda x, axis: np.mean(x, axis=axis), lambda x, axis: np.std(x, axis=axis)],
+        names=['mean', 'std'],
+    ).values
     assert np.allclose(fast, slow)
 
 
@@ -177,10 +180,17 @@ def test_matches_bfs_bruteforce(case):
     net, order = case
     A = NETWORKS[net]
     X = make_X(A.shape[0])
-    ref = np.vstack([
-        np.concatenate([f(X[mm.flatten_neighbors(mm.neighbors_k_order(A, i, order))], axis=0)
-                        for f in STAT_FUNCS])
-        for i in range(A.shape[0])])
+    ref = np.vstack(
+        [
+            np.concatenate(
+                [
+                    f(X[mm.flatten_neighbors(mm.neighbors_k_order(A, i, order))], axis=0)
+                    for f in STAT_FUNCS
+                ]
+            )
+            for i in range(A.shape[0])
+        ]
+    )
     assert np.allclose(nas(X, A, order).values, ref)
 
 
@@ -189,31 +199,35 @@ def test_matches_bfs_bruteforce(case):
 # columns: c_id, c_bits, (c_dup = c_id), (c_const = 7 / 0)
 # ----------------------------------------------------------------------------
 s23 = np.sqrt(2 / 3)
-s14 = np.sqrt(14) / 3   # std of {1, 2, 4}
+s14 = np.sqrt(14) / 3  # std of {1, 2, 4}
 HAND = {
     ('empty', 1): dict(
-        mean_id=[0, 1, 2, 3], mean_bits=[1, 2, 4, 8],
-        std_id=[0, 0, 0, 0], std_bits=[0, 0, 0, 0]),
+        mean_id=[0, 1, 2, 3], mean_bits=[1, 2, 4, 8], std_id=[0, 0, 0, 0], std_bits=[0, 0, 0, 0]
+    ),
     ('line', 1): dict(
         mean_id=[0.5, 1, 2, 3, 3.5],
         mean_bits=[1.5, 7 / 3, 14 / 3, 28 / 3, 12],
         std_id=[0.5, s23, s23, s23, 0.5],
-        std_bits=[0.5, s14, 2 * s14, 4 * s14, 4]),
+        std_bits=[0.5, s14, 2 * s14, 4 * s14, 4],
+    ),
     ('line', 2): dict(
         mean_id=[1, 1.5, 2, 2.5, 3],
         mean_bits=[7 / 3, 15 / 4, 31 / 5, 30 / 4, 28 / 3],
         std_id=[s23, np.sqrt(1.25), np.sqrt(2), np.sqrt(1.25), s23],
-        std_bits=[s14, np.sqrt(115) / 4, np.sqrt(744) / 5, np.sqrt(115) / 2, 4 * s14]),
+        std_bits=[s14, np.sqrt(115) / 4, np.sqrt(744) / 5, np.sqrt(115) / 2, 4 * s14],
+    ),
     ('star', 1): dict(
         mean_id=[2, 0.5, 1, 1.5, 2],
         mean_bits=[31 / 5, 1.5, 2.5, 4.5, 8.5],
         std_id=[np.sqrt(2), 0.5, 1, 1.5, 2],
-        std_bits=[np.sqrt(744) / 5, 0.5, 1.5, 3.5, 7.5]),
+        std_bits=[np.sqrt(744) / 5, 0.5, 1.5, 3.5, 7.5],
+    ),
     ('directed_line', 1): dict(
         mean_id=[0.5, 1.5, 2.5, 3],
         mean_bits=[1.5, 3, 6, 8],
         std_id=[0.5, 0.5, 0.5, 0],
-        std_bits=[0.5, 1, 2, 0]),
+        std_bits=[0.5, 1, 2, 0],
+    ),
 }
 
 
@@ -244,9 +258,20 @@ def test_order_zero_is_identity(net):
 # ----------------------------------------------------------------------------
 def line_with_stored_zeros():
     """Line 0-1-2-3-4 plus *explicitly stored* zero entries 0<->4 and 1<->3."""
-    edges = {(0, 1): 1, (1, 0): 1, (1, 2): 1, (2, 1): 1, (2, 3): 1, (3, 2): 1,
-             (3, 4): 1, (4, 3): 1,
-             (0, 4): 0, (4, 0): 0, (1, 3): 0, (3, 1): 0}
+    edges = {
+        (0, 1): 1,
+        (1, 0): 1,
+        (1, 2): 1,
+        (2, 1): 1,
+        (2, 3): 1,
+        (3, 2): 1,
+        (3, 4): 1,
+        (4, 3): 1,
+        (0, 4): 0,
+        (4, 0): 0,
+        (1, 3): 0,
+        (3, 1): 0,
+    }
     n = 5
     indptr, indices, data = [0], [], []
     for i in range(n):
@@ -261,7 +286,7 @@ def line_with_stored_zeros():
 
 def variant_weighted():
     A = NETWORKS['line'].copy().astype(float)
-    A.data = np.array([2.5, 0.3, 7.0, 1.1, 4.2, 9.9, 0.01, 3.3])[:A.nnz]
+    A.data = np.array([2.5, 0.3, 7.0, 1.1, 4.2, 9.9, 0.01, 3.3])[: A.nnz]
     return A
 
 
@@ -288,12 +313,11 @@ def test_adjacency_variants_match_plain_line(variant, order, gather):
     X = make_X(5)
     funcs = STAT_FUNCS
     if gather:
-        funcs = [lambda x, axis: np.mean(x, axis=axis),
-                 lambda x, axis: np.std(x, axis=axis)]
+        funcs = [lambda x, axis: np.mean(x, axis=axis), lambda x, axis: np.std(x, axis=axis)]
         ref_funcs = [np.mean, np.std]
     else:
         ref_funcs = STAT_FUNCS
-    names = STAT_NAMES[:len(funcs)]
+    names = STAT_NAMES[: len(funcs)]
     result = nas(X, A, order, funcs=funcs, names=names).values
     assert np.allclose(result, reference(X, NEIGHBORHOODS[('line', order)], ref_funcs))
 
@@ -317,12 +341,33 @@ def test_X_as_dataframe():
 # ----------------------------------------------------------------------------
 def test_column_names_and_order():
     A = NETWORKS['line']
-    df = mm.make_features_NAS(make_X(5), A, var_names=VAR_NAMES,
-                              stat_funcs=[np.mean, np.max], stat_names=['mean', 'max'],
-                              var_sep='_')
-    assert list(df.columns) == ['c_id_mean', 'c_bits_mean', 'c_dup_mean', 'c_const_mean',
-                                'c_id_max', 'c_bits_max', 'c_dup_max', 'c_const_max']
+    df = mm.make_features_NAS(
+        make_X(5),
+        A,
+        var_names=VAR_NAMES,
+        stat_funcs=[np.mean, np.max],
+        stat_names=['mean', 'max'],
+        var_sep='_',
+    )
+    assert list(df.columns) == [
+        'c_id_mean',
+        'c_bits_mean',
+        'c_dup_mean',
+        'c_const_mean',
+        'c_id_max',
+        'c_bits_max',
+        'c_dup_max',
+        'c_const_max',
+    ]
     df = mm.make_features_NAS(make_X(5), A)
-    assert list(df.columns) == ['0 mean', '1 mean', '2 mean', '3 mean',
-                                '0 std', '1 std', '2 std', '3 std']
+    assert list(df.columns) == [
+        '0 mean',
+        '1 mean',
+        '2 mean',
+        '3 mean',
+        '0 std',
+        '1 std',
+        '2 std',
+        '3 std',
+    ]
     assert df.shape == (5, 8)

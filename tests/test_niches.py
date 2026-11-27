@@ -1,4 +1,5 @@
 """get_clusterer: every backend on CPU, and on GPU when RAPIDS is available."""
+
 import logging
 
 import numpy as np
@@ -6,7 +7,6 @@ import pytest
 
 import mosna as mm
 from mosna import _gpu
-
 
 CASES = {
     'leiden': dict(clusterer_type='leiden', resolution=0.5),
@@ -24,14 +24,20 @@ def blobs():
 
 def gpu_available():
     try:
-        import cugraph, cudf, cuml  # noqa: F401
+        import cuml  # noqa: F401
     except Exception:
         return False
     return True
 
 
-@pytest.fixture(params=['cpu', pytest.param('gpu', marks=pytest.mark.skipif(
-    not gpu_available(), reason="RAPIDS not available"))])
+@pytest.fixture(
+    params=[
+        'cpu',
+        pytest.param(
+            'gpu', marks=pytest.mark.skipif(not gpu_available(), reason="RAPIDS not available")
+        ),
+    ]
+)
 def device(request, monkeypatch):
     monkeypatch.setattr(_gpu, 'gpu_clustering', request.param == 'gpu')
     logging.getLogger('mosna').setLevel(logging.WARNING)
@@ -41,10 +47,13 @@ def device(request, monkeypatch):
 
 @pytest.mark.parametrize("case", list(CASES))
 def test_get_clusterer_finds_blobs(blobs, tmp_path, device, case):
-    kwargs = dict(reducer_type='none', dim_clust=3, n_neighbors=10, k_cluster=10, verbose=0, **CASES[case])
+    kwargs = dict(
+        reducer_type='none', dim_clust=3, n_neighbors=10, k_cluster=10, verbose=0, **CASES[case]
+    )
     labels, cluster_dir, nb_clust, output = mm.get_clusterer(blobs, tmp_path, **kwargs)
     truth = np.repeat([0, 1, 2], 100)
     from sklearn.metrics import adjusted_rand_score
+
     assert nb_clust == 3
     assert adjusted_rand_score(truth, labels) == 1
     assert output is not None
@@ -58,8 +67,16 @@ def test_get_clusterer_finds_blobs(blobs, tmp_path, device, case):
 def test_get_clusterer_ecg_needs_gpu(blobs, tmp_path, monkeypatch):
     monkeypatch.setattr(_gpu, 'gpu_clustering', False)
     with pytest.raises(RuntimeError, match='cugraph'):
-        mm.get_clusterer(blobs, tmp_path, reducer_type='none', dim_clust=3, n_neighbors=10,
-                         k_cluster=10, clusterer_type='ecg', verbose=0)
+        mm.get_clusterer(
+            blobs,
+            tmp_path,
+            reducer_type='none',
+            dim_clust=3,
+            n_neighbors=10,
+            k_cluster=10,
+            clusterer_type='ecg',
+            verbose=0,
+        )
 
 
 def test_get_clusterer_unknown_type(blobs, tmp_path):

@@ -1,33 +1,75 @@
 """Tests of the vectorized Neighbors Aggregation Statistics (NAS) kernels of
 ``make_features_NAS``: every fast kernel must reproduce the per-node loop that
 applies the reference numpy / scipy function (``fast=False``)."""
+
 import warnings
 from functools import partial
 
 import numpy as np
 import pytest
-from scipy import stats
-from scipy.sparse import csr_matrix, random as sparse_random
-
 import tysserand as ty
+from scipy import stats
+from scipy.sparse import csr_matrix
+from scipy.sparse import random as sparse_random
+
 import mosna as mm
 
-BASE_STATS = ['sum', 'count', 'mean', 'std', 'var', 'min', 'max', 'median', 'iqr',
-              'mad', 'skew', 'kurtosis', 'p90', 'p2.5', 'q0.25', 'p0', 'p100']
+BASE_STATS = [
+    'sum',
+    'count',
+    'mean',
+    'std',
+    'var',
+    'min',
+    'max',
+    'median',
+    'iqr',
+    'mad',
+    'skew',
+    'kurtosis',
+    'p90',
+    'p2.5',
+    'q0.25',
+    'p0',
+    'p100',
+]
 NAN_STATS = ['nan' + s for s in BASE_STATS]
 
 CALLABLES = [
-    np.sum, np.mean, np.std, np.var, np.min, np.amin, np.max, np.amax, np.median,
-    np.nansum, np.nanmean, np.nanstd, np.nanvar, np.nanmin, np.nanmax, np.nanmedian,
-    partial(np.percentile, q=90), partial(np.percentile, q=33.3), partial(np.quantile, q=0.1),
-    partial(np.nanpercentile, q=75), partial(np.nanquantile, q=0.5),
-    partial(np.std, ddof=1), partial(np.nanvar, ddof=1),
-    stats.iqr, partial(stats.iqr, rng=(10, 90), scale='normal'),
+    np.sum,
+    np.mean,
+    np.std,
+    np.var,
+    np.min,
+    np.amin,
+    np.max,
+    np.amax,
+    np.median,
+    np.nansum,
+    np.nanmean,
+    np.nanstd,
+    np.nanvar,
+    np.nanmin,
+    np.nanmax,
+    np.nanmedian,
+    partial(np.percentile, q=90),
+    partial(np.percentile, q=33.3),
+    partial(np.quantile, q=0.1),
+    partial(np.nanpercentile, q=75),
+    partial(np.nanquantile, q=0.5),
+    partial(np.std, ddof=1),
+    partial(np.nanvar, ddof=1),
+    stats.iqr,
+    partial(stats.iqr, rng=(10, 90), scale='normal'),
     partial(stats.iqr, nan_policy='omit'),
-    stats.median_abs_deviation, partial(stats.median_abs_deviation, scale='normal'),
+    stats.median_abs_deviation,
+    partial(stats.median_abs_deviation, scale='normal'),
     partial(stats.median_abs_deviation, nan_policy='omit'),
-    stats.skew, partial(stats.skew, bias=False), partial(stats.skew, nan_policy='omit'),
-    stats.kurtosis, partial(stats.kurtosis, fisher=False, bias=False),
+    stats.skew,
+    partial(stats.skew, bias=False),
+    partial(stats.skew, nan_policy='omit'),
+    stats.kurtosis,
+    partial(stats.kurtosis, fisher=False, bias=False),
     partial(stats.kurtosis, nan_policy='omit', bias=False),
 ]
 
@@ -58,8 +100,11 @@ def fast_and_slow(X, A, order, stat_funcs, **kwargs):
 
 def assert_same(fast, slow):
     assert list(fast.columns) == list(slow.columns)
-    bad = [c for c in fast.columns
-           if not np.allclose(fast[c], slow[c], rtol=1e-9, atol=1e-9, equal_nan=True)]
+    bad = [
+        c
+        for c in fast.columns
+        if not np.allclose(fast[c], slow[c], rtol=1e-9, atol=1e-9, equal_nan=True)
+    ]
     assert not bad, f"mismatching columns: {bad[:10]}"
 
 
@@ -122,12 +167,25 @@ def test_default_names_and_columns():
     assert list(nas.columns) == ['a mean', 'b mean']
     nas = mm.make_features_NAS(X, A, var_names=['a', 'b'])
     assert list(nas.columns) == ['a mean', 'b mean', 'a std', 'b std']
-    funcs = [partial(np.percentile, q=90), partial(np.nanquantile, q=0.25), stats.skew,
-             partial(stats.median_abs_deviation, nan_policy='omit'), 'p2.5']
+    funcs = [
+        partial(np.percentile, q=90),
+        partial(np.nanquantile, q=0.25),
+        stats.skew,
+        partial(stats.median_abs_deviation, nan_policy='omit'),
+        'p2.5',
+    ]
     nas = mm.make_features_NAS(X, A, stat_funcs=funcs, var_names=['a', 'b'])
-    assert [c.split(' ')[1] for c in nas.columns[::2]] == ['p90', 'nanq0.25', 'skew', 'nanmad', 'p2.5']
+    assert [c.split(' ')[1] for c in nas.columns[::2]] == [
+        'p90',
+        'nanq0.25',
+        'skew',
+        'nanmad',
+        'p2.5',
+    ]
     # explicit names keep working, dash-separated or list
-    nas = mm.make_features_NAS(X, A, stat_funcs='mean-max', stat_names='avg-top', var_names=['a', 'b'])
+    nas = mm.make_features_NAS(
+        X, A, stat_funcs='mean-max', stat_names='avg-top', var_names=['a', 'b']
+    )
     assert list(nas.columns) == ['a avg', 'b avg', 'a top', 'b top']
     with pytest.raises(ValueError, match="names"):
         mm.make_features_NAS(X, A, stat_funcs='mean-max', stat_names=['avg'])
@@ -146,13 +204,16 @@ def test_invalid_specs():
         mm.make_features_NAS(X, A, stat_funcs='p150')
 
 
-@pytest.mark.parametrize("func", [
-    lambda x, axis: np.ptp(x, axis=axis),
-    partial(np.percentile, q=90, method='nearest'),
-    partial(stats.median_abs_deviation, center=np.mean),
-    partial(stats.skew, nan_policy='raise'),
-    partial(np.max, initial=-10.0),
-])
+@pytest.mark.parametrize(
+    "func",
+    [
+        lambda x, axis: np.ptp(x, axis=axis),
+        partial(np.percentile, q=90, method='nearest'),
+        partial(stats.median_abs_deviation, center=np.mean),
+        partial(stats.skew, nan_policy='raise'),
+        partial(np.max, initial=-10.0),
+    ],
+)
 def test_unsupported_falls_back_with_warning(func):
     A = random_network(30, 0.1, seed=14)
     X = make_data(30, 3, seed=15)

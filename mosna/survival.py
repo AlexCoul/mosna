@@ -5,19 +5,18 @@ survival curves and Cox coefficients.
 
 from __future__ import annotations
 
+from typing import Any, Iterable, Tuple, Union
+
+import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
-import matplotlib.pyplot as plt
 from lifelines import KaplanMeierFitter
 from lifelines.statistics import logrank_test
 from lifelines.utils import inv_normal_cdf
-from typing import Tuple, Union, Iterable
 
 from ._utils import renormalize
 from .models import get_significant_coefficients
 from .plotting import make_cluster_cmap
-
-from typing import Any
 
 __all__ = [
     'surv_col_to_numpy',
@@ -32,17 +31,17 @@ def surv_col_to_numpy(df_surv: pd.DataFrame, event_col: str, duration_col: str) 
     y_df = df_surv[[event_col, duration_col]].copy()
     y_df.loc[:, event_col] = y_df.loc[:, event_col].astype(bool)
     records = y_df.to_records(index=False)
-    y = np.array(records, dtype = records.dtype.descr)
+    y = np.array(records, dtype=records.dtype.descr)
     return y
 
 
 def find_best_survival_threshold(
-    data: pd.DataFrame, 
-    variable_name: str, 
-    duration_col: str, 
-    event_col: str, 
-    perc_range: Tuple[int, int, int] = (10, 91, 10)
-    ) -> Tuple[float, int, float]:
+    data: pd.DataFrame,
+    variable_name: str,
+    duration_col: str,
+    event_col: str,
+    perc_range: Tuple[int, int, int] = (10, 91, 10),
+) -> Tuple[float, int, float]:
     """
     Find the threshold that minimizes the p-value of the log-rank test.
 
@@ -51,14 +50,14 @@ def find_best_survival_threshold(
     data : pd.DataFrame
         Survival data.
     variable_name : str
-        Column to use in data. 
+        Column to use in data.
     duration_col : str
         Column for survival duration.
     event_col : str
         Column for survival event (death).
     perc_range : Tuple[int, int, int]
         Parameters to generate the percentiles used as potential thresholds.
-    
+
     Returns
     -------
     best_thresh : float
@@ -66,20 +65,20 @@ def find_best_survival_threshold(
     best_perc : int
         Best percentile.
     best_pval : float
-        Best p-value. 
+        Best p-value.
     """
-    
+
     variable = data[variable_name]
     T = data[duration_col]
     E = data[event_col]
-    
+
     all_perc = np.arange(*perc_range)
     all_thresh = []
     all_pvals = []
     for perc in all_perc:
         thresh = np.percentile(variable, perc)
-        select = (variable > thresh)
-        p_val = logrank_test(T[select], T[~select], E[select], E[~select], alpha=.99).p_value
+        select = variable > thresh
+        p_val = logrank_test(T[select], T[~select], E[select], E[~select], alpha=0.99).p_value
         all_thresh.append(thresh)
         all_pvals.append(p_val)
 
@@ -92,16 +91,16 @@ def find_best_survival_threshold(
 
 
 def plot_survival_threshold(
-    data: pd.DataFrame, 
-    variable_name: str, 
-    duration_col: str, 
-    event_col: str, 
-    thresh: float, 
+    data: pd.DataFrame,
+    variable_name: str,
+    duration_col: str,
+    event_col: str,
+    thresh: float,
     with_confidence: bool = True,
     colors: Union[str, list, None] = 'red_green',
     ax: plt.Axes = None,
     figsize: Iterable = (8, 5),
-    ) -> Tuple[plt.Figure, plt.Axes]:
+) -> Tuple[plt.Figure, plt.Axes]:
     """
     Plot Kaplan-Meier curves of observations discriminated by a threshold.
 
@@ -110,7 +109,7 @@ def plot_survival_threshold(
     data : pd.DataFrame
         Survival data.
     variable_name : str
-        Column to use in data. 
+        Column to use in data.
     duration_col : str
         Column for survival duration.
     event_col : str
@@ -125,7 +124,7 @@ def plot_survival_threshold(
         Existing pyplot ax if any to draw KM curves.
     figsize: Iterable = (6, 4)
         Size of the figure to display.
-    
+
     Returns
     -------
     fig : plt.Figure
@@ -133,14 +132,14 @@ def plot_survival_threshold(
     ax : plt.Axes
         Axes of KM curves.
     """
-    
+
     kmf_1 = KaplanMeierFitter()
     kmf_2 = KaplanMeierFitter()
 
     variable = data[variable_name]
     T = data[duration_col]
     E = data[event_col]
-    select = (variable > thresh)
+    select = variable > thresh
 
     if ax is None:
         fig, ax = plt.subplots(figsize=figsize)
@@ -153,14 +152,14 @@ def plot_survival_threshold(
     # modify default matplotlib colormaps to get correct colors
     if colors is not None:
         if isinstance(colors, str) and colors == 'red_green':
-            color_inf = '#009E73' 
+            color_inf = '#009E73'
             color_sup = '#F8766D'
         else:
             color_inf = colors[0]
-            color_sup = colors[1] 
+            color_sup = colors[1]
     else:
-            color_inf = None
-            color_sup = None 
+        color_inf = None
+        color_sup = None
     # plot with correct cmap
     if with_confidence:
         kmf_1.plot_survival_function(ax=ax, color=color_sup)
@@ -174,23 +173,23 @@ def plot_survival_threshold(
 
 
 def plot_survival_coeffs(
-    model: Any, 
-    data: pd.DataFrame | None = None, 
-    columns: list[str] | None = None, 
+    model: Any,
+    data: pd.DataFrame | None = None,
+    columns: list[str] | None = None,
     p_thresh: float | None = None,
-    hazard_ratios: bool = False, 
+    hazard_ratios: bool = False,
     sort_coefficients: bool = True,
-    colors: list[str] | None = None, 
+    colors: list[str] | None = None,
     min_size: float = 1,
     max_size: float = 5,
     auto_colors: bool = False,
     grey_non_significant: bool = True,
     default_color: str = 'royalblue',
     y_ticks_coeff: float = 0.25,
-    ax: plt.Axes | None = None, 
+    ax: plt.Axes | None = None,
     figsize: tuple[float, float] | None = None,
     **errorbar_kwargs,
-    ) -> plt.Axes:
+) -> plt.Axes:
     """
     Produces a visual representation of the coefficients (i.e. log hazard ratios), including their standard errors and magnitudes.
 
@@ -247,7 +246,9 @@ def plot_survival_coeffs(
     yaxis_locations = np.arange(len(columns))
     log_hazards = model.params_.loc[columns].values.copy()
 
-    order = list(range(len(columns) - 1, -1, -1)) if not sort_coefficients else np.argsort(log_hazards)
+    order = (
+        list(range(len(columns) - 1, -1, -1)) if not sort_coefficients else np.argsort(log_hazards)
+    )
 
     if colors is None:
         if auto_colors:
@@ -278,11 +279,11 @@ def plot_survival_coeffs(
         ax.scatter(
             exp_log_hazards[order],
             yaxis_locations,
-            c=colors, 
-            s=sizes, 
+            c=colors,
+            s=sizes,
             alpha=0.5,
             # cmap='viridis',
-            )
+        )
         ax.errorbar(
             exp_log_hazards[order],
             yaxis_locations,
@@ -295,26 +296,32 @@ def plot_survival_coeffs(
         ax.scatter(
             log_hazards[order],
             yaxis_locations,
-            c=colors, 
-            s=sizes, 
+            c=colors,
+            s=sizes,
             alpha=0.5,
             # cmap='viridis',
-            )
+        )
         ax.errorbar(
-            log_hazards[order], 
-            yaxis_locations, 
-            xerr=symmetric_errors[order], 
-            **errorbar_kwargs)
+            log_hazards[order], yaxis_locations, xerr=symmetric_errors[order], **errorbar_kwargs
+        )
         ax.set_xlabel("log(HR) (%g%% CI)" % ((1 - model.alpha) * 100))
 
     best_ylim = ax.get_ylim()
-    ax.vlines(1 if hazard_ratios else 0, -2, len(columns) + 1, linestyles="dashed", linewidths=1, alpha=0.65, color="k")
+    ax.vlines(
+        1 if hazard_ratios else 0,
+        -2,
+        len(columns) + 1,
+        linestyles="dashed",
+        linewidths=1,
+        alpha=0.65,
+        color="k",
+    )
     ax.set_ylim(best_ylim)
 
     tick_labels = [columns[i] for i in order]
 
-    ax.set_yticks(yaxis_locations);
-    ax.set_yticklabels(tick_labels);
+    ax.set_yticks(yaxis_locations)
+    ax.set_yticklabels(tick_labels)
     if new_fig and figsize is None:
         # figure height scales with the number of coefficients
         ax.get_figure().set_size_inches([6.4, y_ticks_coeff * len(columns)])
@@ -322,7 +329,15 @@ def plot_survival_coeffs(
     return ax
 
 
-def find_survival_variable(surv: pd.DataFrame, X: pd.DataFrame, reverse_response: bool = False, return_table: bool = True, return_model: bool = True, model_kwargs: dict | None = None, model_fit: dict | None = None):
+def find_survival_variable(
+    surv: pd.DataFrame,
+    X: pd.DataFrame,
+    reverse_response: bool = False,
+    return_table: bool = True,
+    return_model: bool = True,
+    model_kwargs: dict | None = None,
+    model_fit: dict | None = None,
+):
     """
     Fit a CoxPH model for each single variable, and detect the ones
     that are statistically significant.

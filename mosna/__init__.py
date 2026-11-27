@@ -44,17 +44,17 @@ by every worker process of parallel computations.
 import sys
 
 from . import _logging
-from ._utils import to_numpy, renormalize
-from .generators import *
-from .preprocessing import *
+from ._settings import SettingsModule
+from ._utils import renormalize, to_numpy
 from .assortativity import *
+from .generators import *
+from .models import *
 from .nas import *
 from .niches import *
-from .models import *
-from .survival import *
 from .plotting import *
+from .preprocessing import *
 from .screening import *
-from ._settings import SettingsModule
+from .survival import *
 
 sys.modules[__name__].__class__ = SettingsModule
 del sys, SettingsModule

@@ -3,17 +3,19 @@ Parallel computations over networks or permutations (joblib loky), with
 the number of workers capped by CPUs, tasks and available memory.
 """
 
-import numpy as np
-from tqdm import tqdm
 import re
 from multiprocessing import cpu_count
+
+import numpy as np
 from joblib import Parallel, delayed
+from tqdm import tqdm
 
 
 def _available_memory():
     """Memory available for new processes, in bytes."""
     try:
         import psutil
+
         return psutil.virtual_memory().available
     except ImportError:
         try:

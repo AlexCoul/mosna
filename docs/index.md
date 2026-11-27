@@ -40,7 +40,7 @@ All public functions are available from the package namespace:
 import tysserand as ty
 import mosna
 
-A = ty.build_delaunay(coords)                      # CSR adjacency matrix
+A = ty.build_delaunay(coords)  # CSR adjacency matrix
 mixmat = mosna.mixing_matrix(nodes, A, ['B', 'T', 'tumor'])
 nas = mosna.make_features_NAS(X, A, order=2, stat_funcs='mean-std')
 ```

@@ -6,13 +6,13 @@ files, aggregation and batch correction of nodes tables.
 from __future__ import annotations
 
 import logging
+from pathlib import Path
+from typing import TYPE_CHECKING, Iterable, List, Tuple, Union
+
+import composition_stats as cs
 import numpy as np
 import pandas as pd
-from pathlib import Path
-import composition_stats as cs
-from typing import List, Tuple, Union, Iterable
 
-from typing import TYPE_CHECKING
 if TYPE_CHECKING:
     from numpy.typing import ArrayLike
 
@@ -45,10 +45,11 @@ def transform_logp1(X: pd.DataFrame | np.ndarray) -> pd.DataFrame | np.ndarray:
 
 
 def transform_data(
-    data: pd.DataFrame, 
+    data: pd.DataFrame,
     groups: ArrayLike | None = None,
     use_cols: list[str] | None = None,
-    method: str = 'clr') -> pd.DataFrame:
+    method: str = 'clr',
+) -> pd.DataFrame:
     """
     Perform data transformation
 
@@ -62,14 +63,14 @@ def transform_data(
         List of columns to use if data is a DataFrame.
     method : str
         Method of data transformation.
-    
+
     Returns
     -------
     data_out : ndarray
         Transformed data.
     """
     if not isinstance(data, np.ndarray):
-        # data is a DataFrame, recursively call this function on the 
+        # data is a DataFrame, recursively call this function on the
         # exracted values as an ndarray
         data_out = data.copy()
         if groups is not None and isinstance(groups, str):
@@ -78,16 +79,15 @@ def transform_data(
         if use_cols is None:
             use_cols = data.columns
         data_out.loc[:, use_cols] = transform_data(
-            data_out.loc[:, use_cols].values, 
-            groups=groups,
-            method=method)
+            data_out.loc[:, use_cols].values, groups=groups, method=method
+        )
     else:
         # data is an ndarray
         if method == 'clr':
             fct_transfo = transform_CLR
         elif method == 'logp1':
             fct_transfo = transform_logp1
-        
+
         if groups is None:
             data_out = fct_transfo(data)
         else:
@@ -101,9 +101,9 @@ def transform_data(
 def make_data_index(
     nodes_dir: Union[str, Path],
     id_level_1: str = 'patient',
-    id_level_2: Union[str, None] = 'sample', 
+    id_level_2: Union[str, None] = 'sample',
     extension: str = 'parquet',
-    ):
+):
     """
     Make an index of patient and samples ids.
     """
@@ -120,7 +120,7 @@ def make_data_index(
             file_name = file.name[6:-len_ext]
             patient_info = file_name.split('_')[0]
             patient_id = patient_info[len_l1:]
-            
+
             # add info to data index
             data_index.append([patient_id])
     else:
@@ -131,7 +131,7 @@ def make_data_index(
             patient_info, sample_info = file_name.split('_')
             patient_id = patient_info[len_l1:]
             sample_id = sample_info[len_l2:]
-            
+
             # add info to data index
             data_index.append((patient_id, sample_id))
 
@@ -141,14 +141,14 @@ def make_data_index(
 def transform_nodes(
     nodes_dir: Union[str, Path],
     id_level_1: str = 'patient',
-    id_level_2: Union[str, None] = 'sample', 
+    id_level_2: Union[str, None] = 'sample',
     extension: str = 'parquet',
     data_index: Union[List[Tuple], None] = None,
     use_cols: Union[Iterable, None] = None,
     method: str = 'clr',
     save_dir: Union[str, Path] = 'auto',
     force_recompute: bool = False,
-    ):
+):
     """
     Load nodes data in a directory, transform and save them
     in a sub-directory.
@@ -161,7 +161,7 @@ def transform_nodes(
         Identifier of the first level of the dataset, like
         'patient' or 'chromosome'.
     id_level_2 : Union[str, None], None
-        Identifier of the second level of the dataset, like 
+        Identifier of the second level of the dataset, like
         'sample' or 'locus'.
     extension : str
         File format of network files.
@@ -177,7 +177,7 @@ def transform_nodes(
     force_recompute : bool, False
         If True, recompute and rewrite output even if it
         already exists on disk.
-    
+
     Returns
     -------
     save_dir : Path
@@ -185,7 +185,6 @@ def transform_nodes(
     """
 
     nodes_dir = Path(nodes_dir)
-    data_single_level = id_level_2 is None
 
     if extension == 'parquet':
         read_fct = pd.read_parquet
@@ -197,9 +196,9 @@ def transform_nodes(
         data_index = make_data_index(
             nodes_dir,
             id_level_1,
-            id_level_2, 
+            id_level_2,
             extension,
-            )
+        )
 
     if save_dir == 'auto':
         save_dir = nodes_dir / f"transfo-{method}"
@@ -216,25 +215,26 @@ def transform_nodes(
             nodes = read_fct(nodes_dir / f'nodes_{str_group}.{extension}')
 
             nodes_transfo = transform_data(
-                data=nodes, 
+                data=nodes,
                 groups=None,  # node files already for a single sample or patient
                 use_cols=use_cols,
-                method=method)
+                method=method,
+            )
 
             nodes_transfo.to_parquet(file_name, index=False)
-        
+
     return save_dir
 
 
 def aggregate_nodes(
     nodes_dir: Union[str, Path],
     id_level_1: str = 'patient',
-    id_level_2: Union[str, None] = 'sample', 
+    id_level_2: Union[str, None] = 'sample',
     extension: str = 'parquet',
     data_index: Union[List[Tuple], None] = None,
     use_cols: Union[Iterable, None] = None,
     add_sample_info: bool = True,
-    ):
+):
     """
     Load nodes data in a directory, aggregate them and return
     or save them.
@@ -247,7 +247,7 @@ def aggregate_nodes(
         Identifier of the first level of the dataset, like
         'patient' or 'chromosome'.
     id_level_2 : Union[str, None], None
-        Identifier of the second level of the dataset, like 
+        Identifier of the second level of the dataset, like
         'sample' or 'locus'.
     extension : str
         File format of network files.
@@ -257,7 +257,7 @@ def aggregate_nodes(
         List of columns to use if data is a DataFrame.
     add_sample_info : bool, True
         If True, add sample information to nodes data.
-    
+
     Returns
     -------
     nodes_agg : Union[None, pd.DataFrame]
@@ -277,10 +277,10 @@ def aggregate_nodes(
         data_index = make_data_index(
             nodes_dir,
             id_level_1,
-            id_level_2, 
+            id_level_2,
             extension,
-            )
-    
+        )
+
     nodes_agg = []
     for data_info in data_index:
         # load nodes of a specific group
@@ -296,7 +296,7 @@ def aggregate_nodes(
             if not data_single_level:
                 nodes[id_level_2] = data_info[1]
         nodes_agg.append(nodes)
-    
+
     nodes_agg = pd.concat(nodes_agg, axis=0, ignore_index=True)
 
     return nodes_agg
@@ -310,8 +310,8 @@ def batch_correct_nodes_agg(
     return_dense: bool = True,
     add_sample_info: bool = True,
     id_level_1: str = 'patient',
-    id_level_2: str = 'sample', 
-    ):
+    id_level_2: str = 'sample',
+):
     """
     Batch correct omic data in aggregated nodes data with scanorama.
 
@@ -333,9 +333,9 @@ def batch_correct_nodes_agg(
         Identifier of the first level of the dataset, like
         'patient' or 'chromosome'.
     id_level_2 : Union[str, None], None
-        Identifier of the second level of the dataset, like 
+        Identifier of the second level of the dataset, like
         'sample' or 'locus'.
-    
+
     Returns
     -------
     nodes_corr : pd.DataFrame
@@ -354,14 +354,15 @@ def batch_correct_nodes_agg(
 
     # perform batch correction
     import scanorama
+
     dimred = min(max_dimred, len(use_cols))
     corrected, _ = scanorama.correct(
-        datasets, 
+        datasets,
         genes_list=variable_names,
         return_dense=return_dense,
         dimred=dimred,
-        )
-    
+    )
+
     # make DataFrame
     nodes_corr = pd.DataFrame(np.vstack(corrected), columns=use_cols)
     if add_sample_info:
@@ -374,7 +375,7 @@ def batch_correct_nodes_agg(
 def batch_correct_nodes(
     nodes_dir: Union[str, Path],
     id_level_1: str = 'patient',
-    id_level_2: str = 'sample', 
+    id_level_2: str = 'sample',
     extension: str = 'parquet',
     data_index: Union[List[Tuple], None] = None,
     use_cols: Union[Iterable, None] = None,
@@ -386,7 +387,7 @@ def batch_correct_nodes(
     force_recompute: bool = False,
     return_nodes: bool = False,
     verbose: int = 0,
-    ):
+):
     """
     Batch correct omic data from nodes in a directory.
 
@@ -398,7 +399,7 @@ def batch_correct_nodes(
         Identifier of the first level of the dataset, like
         'patient' or 'chromosome'.
     id_level_2 : Union[str, None], None
-        Identifier of the second level of the dataset, like 
+        Identifier of the second level of the dataset, like
         'sample' or 'locus'.
     extension : str
         File format of network files.
@@ -423,7 +424,7 @@ def batch_correct_nodes(
         Return batch corrected aggregated nodes.
     verbose : int, 0
         Verbosity level.
-    
+
     Returns
     -------
     save_dir : Path
@@ -432,7 +433,7 @@ def batch_correct_nodes(
 
     nodes_dir = Path(nodes_dir)
     data_single_level = id_level_2 is None
-    
+
     if save_dir == 'auto':
         save_dir = nodes_dir / f"batch_correction-scanorama_on-{batch_key}"
     save_dir.mkdir(parents=True, exist_ok=True)
@@ -440,12 +441,12 @@ def batch_correct_nodes(
     nodes_agg = aggregate_nodes(
         nodes_dir=nodes_dir,
         id_level_1=id_level_1,
-        id_level_2=id_level_2, 
+        id_level_2=id_level_2,
         extension=extension,
         data_index=data_index,
-        use_cols=None, # aggregate all info (coordinates, markers, ...)
+        use_cols=None,  # aggregate all info (coordinates, markers, ...)
         add_sample_info=add_sample_info,
-        )
+    )
 
     if not force_recompute:
         # check if all data already exist
@@ -470,32 +471,35 @@ def batch_correct_nodes(
         if not all_exist:
             force_recompute = True
             if verbose > 0:
-                logger.info("Some output files are missing, starting computation of batch correction")
+                logger.info(
+                    "Some output files are missing, starting computation of batch correction"
+                )
         else:
             if verbose > 0:
-                logger.info("All output files already exist, skipping computation of batch correction")
+                logger.info(
+                    "All output files already exist, skipping computation of batch correction"
+                )
             if return_nodes:
-                    nodes_corr = aggregate_nodes(
-                        nodes_dir=save_dir,
-                        id_level_1=id_level_1,
-                        id_level_2=id_level_2, 
-                        extension=extension,
-                        data_index=data_index,
-                        use_cols=None, # aggregate all info (coordinates, markers, ...)
-                        add_sample_info=add_sample_info,
-                        )
+                nodes_corr = aggregate_nodes(
+                    nodes_dir=save_dir,
+                    id_level_1=id_level_1,
+                    id_level_2=id_level_2,
+                    extension=extension,
+                    data_index=data_index,
+                    use_cols=None,  # aggregate all info (coordinates, markers, ...)
+                    add_sample_info=add_sample_info,
+                )
 
     if force_recompute:
-        import scanorama
         nodes_agg_corr = batch_correct_nodes_agg(
             nodes_agg=nodes_agg,
             batch_key=batch_key,
             use_cols=use_cols,
             max_dimred=max_dimred,
             return_dense=return_dense,
-            add_sample_info=False, 
-            )
-        
+            add_sample_info=False,
+        )
+
         # replace raw aggregated variables by batch corrected variables
         # while keeping all other variables
         nodes_corr = nodes_agg.copy()
