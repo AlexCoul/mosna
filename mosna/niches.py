@@ -4,6 +4,7 @@ reduction and clustering (CPU or RAPIDS GPU backends), and niches
 composition.
 """
 
+import logging
 import numpy as np
 import pandas as pd
 import os
@@ -23,6 +24,8 @@ if TYPE_CHECKING:
 
 from ._gpu import _use_gpu_clustering
 from ._utils import to_numpy
+
+logger = logging.getLogger(__name__)
 
 __all__ = [
     'make_features_STAGATE',
@@ -228,11 +231,11 @@ def aggregate_cell_types(
     if nodes_dir is not None:
         path_cell_types = nodes_dir / file_name
         if path_cell_types.exists() and not force_recompute:
-            print("Loading cell types in correct order")
+            logger.info("Loading cell types in correct order")
             cell_types = np.load(path_cell_types, allow_pickle=True)
             return cell_types
 
-    print("Aggregating cell types in correct order")
+    logger.info("Aggregating cell types in correct order")
     # pairs of patient id and sample id
     uniq_pairs = var_aggreg_samples_info.drop_duplicates()
 
@@ -245,14 +248,14 @@ def aggregate_cell_types(
                         ]
         all_cell_types.append(cell_types.values)
     cell_types = np.hstack([*all_cell_types])
-    print(f'Concatenated {cell_types.size} cells')
+    logger.info(f'Concatenated {cell_types.size} cells')
     
     if save_data:
         if nodes_dir is not None:
             path_cell_types = nodes_dir / file_name
             np.save(path_cell_types, cell_types)
         else:
-            print("Provide `nodes_dir` to save aggregated cell types data.")
+            logger.warning("Provide `nodes_dir` to save aggregated cell types data.")
     
     return cell_types
 
@@ -361,7 +364,7 @@ def get_reducer(
     file_path = data_dir / "embedding"
     if os.path.exists(str(file_path) + '.npy') and not force_recompute:
         if verbose > 0: 
-            print("Loading reducer object and reduced coordinates")
+            logger.info("Loading reducer object and reduced coordinates")
         embedding = np.load(str(file_path) + '.npy')
         if os.path.exists(str(data_dir / "reducer") + '.pkl'):
             reducer = joblib.load(str(data_dir / "reducer") + '.pkl')
@@ -369,7 +372,7 @@ def get_reducer(
             reducer = None
     else:
         if verbose > 0: 
-            print("Computing dimensionality reduction")
+            logger.info("Computing dimensionality reduction")
         if reducer_type == 'umap':
             from umap import UMAP
             n_neighbors = int(n_neighbors)
@@ -510,7 +513,7 @@ def get_clusterer(
 
     if flavor is not None:
         if flavor == 'UTAG':
-            print('not implemented yet')
+            logger.warning("flavor 'UTAG' is not implemented yet, it is ignored")
         elif flavor == 'CellCharter':
             reducer_type = 'umap'
             clusterer_type = 'gmm'
@@ -521,7 +524,7 @@ def get_clusterer(
     k_cluster = int(k_cluster)
     if avoid_neigh_overflow and k_cluster > n_neighbors:
         if verbose > 0:
-            print('setting k_cluster = {k_cluster} to n_neighbors: {n_neighbors}')
+            logger.info(f'setting k_cluster = {k_cluster} to n_neighbors: {n_neighbors}')
         k_cluster = n_neighbors
 
     if clusterer_type == "leiden":
@@ -556,11 +559,11 @@ def get_clusterer(
     if os.path.exists(str(file_path) + '_labels.npy') and not force_recompute:
         # load clustered data
         if verbose > 0: 
-            print("Loading clusterer object and cluster labels")
+            logger.info("Loading clusterer object and cluster labels")
         cluster_labels = np.load(str(file_path) + '_labels.npy')
         nb_clust = len(np.unique(cluster_labels))
         if verbose > 0: 
-            print(f"There are {nb_clust} clusters")
+            logger.info(f"There are {nb_clust} clusters")
         
         # load estimator or network data for return
         if clusterer_type in ['leiden', 'ecg', 'spectral']:
@@ -583,12 +586,12 @@ def get_clusterer(
             data, data_dir, reducer_type, dim_clust, n_neighbors, 
             metric, min_dist, random_state=random_state, verbose=verbose)
         if verbose > 0: 
-            print("Performing clustering")
+            logger.info("Performing clustering")
 
         if clusterer_type in ['leiden', 'ecg', 'spectral']:
             if reduced_net_path.exists():
                 if verbose > 1:
-                    print('loading knn graph')
+                    logger.info('loading knn graph')
                 if gpu_clustering:
                     edges = cudf.read_parquet(reduced_net_path)
                     # send edges to GPU, with dummy weights
@@ -608,7 +611,7 @@ def get_clusterer(
             else:
                 # need to build knn graph
                 if verbose > 1:
-                    print('building knn graph')
+                    logger.info('building knn graph')
                 # from the UMAP documentation:
                 # "By default UMAP embeds data into Euclidean space"
                 # so the clusterer should use the Euclidean metric
@@ -635,12 +638,12 @@ def get_clusterer(
             if clusterer_type == "leiden":
                 if gpu_clustering:
                     if verbose > 1:
-                        print("performing leiden clustering on GPU")    
+                        logger.info("performing leiden clustering on GPU")    
                     partition, modularity_score = cugraph.leiden(G, max_iter=100, resolution=resolution)
                     cluster_labels = partition['partition'].values
                 else:
                     if verbose > 1:
-                        print("performing leiden clustering on CPU")
+                        logger.info("performing leiden clustering on CPU")
                     partition = la.find_partition(G, la.RBConfigurationVertexPartition, resolution_parameter=resolution, seed=0)
                     # or other partition such as la.RBERVertexPartition
                     cluster_labels = np.array(partition.membership)
@@ -648,7 +651,7 @@ def get_clusterer(
             elif clusterer_type == "ecg":
                 if gpu_clustering:
                     if verbose > 1:
-                        print("performing ECG clustering on GPU")
+                        logger.info("performing ECG clustering on GPU")
                     partition = cugraph.ecg(G, min_weight=ecg_min_weight, ensemble_size=ecg_ensemble_size)
                     cluster_labels = partition['partition'].values
                 else:
@@ -657,12 +660,12 @@ def get_clusterer(
             elif clusterer_type == "spectral":
                 if gpu_clustering:
                     if verbose > 1:
-                        print("performing spectral clustering on GPU")
+                        logger.info("performing spectral clustering on GPU")
                     partition = cugraph.spectralBalancedCutClustering(G, n_clusters)
                     cluster_labels = partition['cluster'].values
                 else:
                     if verbose > 1:
-                        print("performing spectral clustering on CPU")
+                        logger.info("performing spectral clustering on CPU")
                     from sklearn.cluster import SpectralClustering
                     cluster_labels = SpectralClustering(
                         n_clusters=n_clusters, 
@@ -703,11 +706,11 @@ def get_clusterer(
             from torchgmm.bayes import GaussianMixture
             if use_gpu:
                 if verbose > 1:
-                    print("performing GMM clustering on GPU")
+                    logger.info("performing GMM clustering on GPU")
                 clusterer = GaussianMixture(n_clusters, trainer_params=dict(accelerator='gpu', devices=1))
             else:
                 if verbose > 1:
-                    print("performing GMM clustering on CPU")
+                    logger.info("performing GMM clustering on CPU")
                 clusterer = GaussianMixture(n_clusters)
             # make cluster predictions
             clusterer.fit(embedding.astype(np.float32))
@@ -718,7 +721,7 @@ def get_clusterer(
 
         nb_clust = len(np.unique(cluster_labels))
         if verbose > 0: 
-            print(f"Found {nb_clust} clusters")
+            logger.info(f"Found {nb_clust} clusters")
         # save cluster labels
         np.save(str(file_path) + '_labels.npy', cluster_labels, allow_pickle=False)
     if clusterer_type in ["leiden", "ecg", "spectral"]:
@@ -827,7 +830,7 @@ def merge_clusters(
         clusters = np.array(clusters)
         clusters[select] = closest_cluster
         if verbose:
-            print(f'cluster {cluster_ids[smallest_id]} merged with cluster {closest_cluster}')
+            logger.info(f'cluster {cluster_ids[smallest_id]} merged with cluster {closest_cluster}')
         merged = True
     return clusters, merged
 
@@ -897,13 +900,13 @@ def merge_clusters_until(
         if not merged and not force_n_clust:
             keep_merging = False
             if verbose > 0:
-                print('no further merging can occur')
+                logger.info('no further merging can occur')
         else:
             bins = np.unique(clusters)
             if cond_n_clust is not None and len(bins) <= cond_n_clust:
                 keep_merging = False
                 if verbose > 0:
-                    print(f'maximum number of clusters {cond_n_clust} reached')
+                    logger.info(f'maximum number of clusters {cond_n_clust} reached')
     if relabel_clusters_ids:
         clusters = relabel_clusters(clusters)
     return clusters

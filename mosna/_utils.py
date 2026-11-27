@@ -2,9 +2,28 @@
 Small array helpers shared by several modules.
 """
 
+import functools
+import sys
+import warnings
+
 import numpy as np
 import pandas as pd
-import sys
+
+
+def ignore_warnings(*categories):
+    """
+    Decorator ignoring warnings of the given categories while the decorated
+    function runs, without changing the warnings filters of the caller.
+    """
+    def decorator(func):
+        @functools.wraps(func)
+        def wrapper(*args, **kwargs):
+            with warnings.catch_warnings():
+                for category in categories:
+                    warnings.simplefilter('ignore', category)
+                return func(*args, **kwargs)
+        return wrapper
+    return decorator
 
 
 def to_numpy(data):

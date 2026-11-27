@@ -2,6 +2,7 @@
 Screening of NAS and niches parameters against clinical outcomes.
 """
 
+import logging
 import numpy as np
 import pandas as pd
 import matplotlib.pyplot as plt
@@ -20,6 +21,8 @@ from .niches import get_clusterer, make_niches_composition
 from .models import logistic_regression
 from .survival import surv_col_to_numpy
 from .plotting import plot_heatmap
+
+logger = logging.getLogger(__name__)
 
 __all__ = [
     'screen_nas_parameters',
@@ -137,32 +140,32 @@ def screen_nas_parameters(
     aggregated_path = dir_save_interm / 'all_models.parquet'
     if aggregated_path.exists() and not recompute:
         if verbose > 0:
-            print('Load NAS hyperparameters search results')
+            logger.info('Load NAS hyperparameters search results')
         all_models = pd.read_parquet(aggregated_path)
         return all_models
     elif not aggregated_path.exists() and not recompute:
         if verbose > 0:
-            print('Aggregate NAS hyperparameters search results')
+            logger.info('Aggregate NAS hyperparameters search results')
         all_models = [pd.read_parquet(file_path) for file_path in dir_save_interm.glob('*.parquet')]
         if len(all_models) > 0:
             # compatibility with older version:
             if 'k_cluster' not in all_models[0].columns:
                 del col_types['k_cluster']
                 if verbose > 1:
-                    print('Loading older version of models, `k_cluster` was not recorded')
+                    logger.info('Loading older version of models, `k_cluster` was not recorded')
             all_models = pd.concat(all_models, axis=0).astype(col_types)
             all_models.index = np.arange(len(all_models))
             return all_models
     
     # if no intermediate file was found or if recompute:
     if verbose > 0:
-        print('searching hyperparameters')
+        logger.info('searching hyperparameters')
     all_models = []
     if var_aggreg is None:
-        print('To search for the best NAS models, please provide `var_aggreg`.')
+        logger.warning('To search for the best NAS models, please provide `var_aggreg`.')
         return
     if var_aggreg_samples_info is None:
-        print('To search for the best NAS models, please provide `var_aggreg_samples_info`.')
+        logger.warning('To search for the best NAS models, please provide `var_aggreg_samples_info`.')
         return
         
     # screen NAS parameters
@@ -247,7 +250,7 @@ def screen_nas_parameters(
                                 }
                                 str_params = '_'.join([str(key) + '-' + str(val) for key, val in cluster_params.items()])
                                 if verbose > 1:
-                                    print(str_params)
+                                    logger.info(str_params)
 
                                 cluster_labels, cluster_dir, nb_clust, _ = get_clusterer(var_aggreg, sof_dir, verbose=verbose, **cluster_params)
                                 n_clusters = len(np.unique(cluster_labels))
@@ -271,12 +274,12 @@ def screen_nas_parameters(
 
                                         if results_path.exists() and not recompute:
                                             if verbose > 2:
-                                                print(f'load {results_path.stem}')
+                                                logger.info(f'load {results_path.stem}')
                                             new_model = pd.read_parquet(results_path)
                                         else:
                                             if train_model and n_clusters < max_cluster_pred:
                                                 if verbose > 2:
-                                                    print(f'compute {results_path.stem}')
+                                                    logger.info(f'compute {results_path.stem}')
                                         
                                                 var_aggreg_niches = var_aggreg_samples_info.copy()
                                                 var_aggreg_niches['niche'] = np.array(niches)
@@ -309,9 +312,9 @@ def screen_nas_parameters(
                                                     score_ap = np.nanmax([models[model_type]['score']['AP'] for model_type in models.keys()])
                                                     score_mcc = np.nanmax([models[model_type]['score']['MCC'] for model_type in models.keys()])
                                                     if verbose > 2:
-                                                        print(f'score ROC AUCc: {score_roc_auc:.3f}')
-                                                        print(f'score AP: {score_ap:.3f}')
-                                                        print(f'score MCC: {score_mcc:.3f}')
+                                                        logger.info(f'score ROC AUCc: {score_roc_auc:.3f}')
+                                                        logger.info(f'score AP: {score_ap:.3f}')
+                                                        logger.info(f'score MCC: {score_mcc:.3f}')
                                                     
                                                     best_id = np.argmax([models[model_type]['score']['ROC AUC'] for model_type in models.keys()])
                                                     l1_ratio = [models[model_type]['model'].l1_ratio_[0] for model_type in models.keys()][best_id]
@@ -374,7 +377,7 @@ def screen_nas_parameters(
                                                     all_cv_results = []
                                                     for l1_ratio in l1_ratios:
                                                         if verbose > 1:
-                                                            print(f'l1_ratio: {l1_ratio}', end='; ')
+                                                            logger.info(f'l1_ratio: {l1_ratio}')
                                                         
                                                         try:
                                                             coxnet_pipe = make_pipeline(StandardScaler(), CoxnetSurvivalAnalysis(l1_ratio=l1_ratio, alpha_min_ratio=min_alpha, max_iter=100))
@@ -402,7 +405,7 @@ def screen_nas_parameters(
                                                             scores.append(best_model.score(Xt, y))
                                                             all_cv_results.append(cv_results)
                                                         except Exception as e:
-                                                            print(e)
+                                                            logger.warning(f'Coxnet training failed with l1_ratio {l1_ratio}: {e}')
                                                     
                                                     if len(scores) > 0:
                                                         best_score_id = np.argmax(scores)
@@ -498,9 +501,9 @@ def plot_screened_parameters(obj, cell_pos_cols, cell_type_col, orders, dim_clus
         palette = [mpl.colors.rgb2hex(x) for x in mpl.cm.get_cmap('tab20').colors]
 
         for dim_clust in dim_clusts:
-            print("dim_clust: {}".format(dim_clust))
+            logger.info("dim_clust: {}".format(dim_clust))
             for min_cluster_size in min_cluster_sizes:
-                print("    min_cluster_size: {}".format(min_cluster_size))
+                logger.info("    min_cluster_size: {}".format(min_cluster_size))
 
                 # title = f"hdbscan_on-{var_type}_reducer-umap_nas{opt_str}_order-{order}_n_neighbors-{n_neighbors}_dim_clust-{dim_clust}_min_cluster_size-{min_cluster_size}_sampling-{sampling}"
                 title = f"hdbscan_reducer-umap_nas_on-{var_type}{opt_str}_order-{order}_n_neighbors-{n_neighbors}_dim_clust-{dim_clust}_min_cluster_size-{min_cluster_size}_sampling-{sampling}"
@@ -528,13 +531,13 @@ def plot_screened_parameters(obj, cell_pos_cols, cell_type_col, orders, dim_clus
                 labels_colors = pd.Series(labels_colors)
 
                 for sample in sample_ids:
-                    print("        sample: {}".format(sample))
+                    logger.info("        sample: {}".format(sample))
                     select_sample = obj['Patients'] == sample
                     filenames = obj.loc[select_sample, 'FileName'].unique()
 
                     for filename in filenames:
                         if filter_samples is None or filename in filter_samples:
-                            print("            filename: {}".format(filename))
+                            logger.info("            filename: {}".format(filename))
                             select_file = obj['FileName'] == filename
                             select = np.logical_and(select_sample, select_file)
 

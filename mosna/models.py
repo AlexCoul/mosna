@@ -4,6 +4,7 @@ variables, differential markers, elastic-net logistic regression,
 stepwise regressions, XGBoost and risk ratios.
 """
 
+import logging
 import numpy as np
 import pandas as pd
 import matplotlib.pyplot as plt
@@ -26,10 +27,12 @@ from sklearn.exceptions import UndefinedMetricWarning
 from sklearn.model_selection import train_test_split, GroupKFold
 from typing import Iterable, TYPE_CHECKING
 
+from ._utils import ignore_warnings
+
 if TYPE_CHECKING:
     import xgboost
 
-warnings.filterwarnings("ignore", category=UndefinedMetricWarning)
+logger = logging.getLogger(__name__)
 
 __all__ = [
     'clean_data',
@@ -99,7 +102,7 @@ def clean_data(
     if nb_nan != 0:
         if verbose > 0: 
             perc_nan = 100 * nb_nan / to_nan.size
-            print(f"There are {nb_nan} non finite values ({perc_nan:.1f}%)")
+            logger.info(f"There are {nb_nan} non finite values ({perc_nan:.1f}%)")
         # set also inf values to nan
         if modify_infs:
             data[to_nan] = np.nan
@@ -117,7 +120,7 @@ def clean_data(
         # impute non finite values (nan, +/-inf)
         if method in ['knn', 'mixed']:
             if verbose > 0:
-                print('Imputing data')
+                logger.info('Imputing data')
             imputer = KNNImputer(n_neighbors=5, weights="distance")
             data.loc[:, :] = imputer.fit_transform(data.values)
             # set to intergers the imputed int-coded categorical variables
@@ -177,7 +180,7 @@ def make_clean_dummies(data, thresh=1, drop_first_binnary=True, verbose=1):
             columns = [x for x in df_dum.columns if x.startswith(col + '_')]
             if len(columns) == 2:
                 if verbose > 0: 
-                    print("dropping first class:", columns[0])
+                    logger.info("dropping first class: %s", columns[0])
                 df_dum.drop(columns=columns[0], inplace=True)
     return df_dum
 
@@ -460,7 +463,7 @@ def forward_regression(X, y,
                 model = learner(y, sm.add_constant(pd.DataFrame(X[included+[new_column]]))).fit()
                 new_pval[new_column] = model.pvalues[new_column]
             except np.linalg.LinAlgError:
-                print(f"LinAlgError with column {new_column}")
+                logger.warning(f"LinAlgError with column {new_column}")
                 new_pval[new_column] = 1
         best_pval = new_pval.min()
         if best_pval < threshold_in:
@@ -468,7 +471,7 @@ def forward_regression(X, y,
             included.append(best_feature)
             changed=True
             if verbose:
-                print('Add  {:30} with p-value {:.6}'.format(best_feature, best_pval))
+                logger.info('Add  {:30} with p-value {:.6}'.format(best_feature, best_pval))
 
         if not changed:
             break
@@ -492,7 +495,7 @@ def backward_regression(X, y,
             worst_feature = pvalues.idxmax()
             included.remove(worst_feature)
             if verbose:
-                print('Drop {:30} with p-value {:.6}'.format(worst_feature, worst_pval))
+                logger.info('Drop {:30} with p-value {:.6}'.format(worst_feature, worst_pval))
         if not changed:
             break
     return included
@@ -539,10 +542,18 @@ def stepwise_regression(X, y=None,
         if len(drop_cols) > 0:
             X.drop(columns=drop_cols, inplace=True)
             if verbose:
-                print("Dropping variables with not enough support:\n", drop_cols)
+                logger.info("Dropping variables with not enough support:\n%s", drop_cols)
         
-    if ignore_warnings:
-        warnings.filterwarnings("ignore")
+    with warnings.catch_warnings():
+        if ignore_warnings:
+            warnings.simplefilter("ignore")
+        return _stepwise_selection(X, y, learner, threshold_in, threshold_out,
+                                   verbose, kwargs_model, kwargs_fit)
+
+
+def _stepwise_selection(X, y, learner, threshold_in, threshold_out, verbose,
+                        kwargs_model, kwargs_fit):
+    """Forward / backward selection loop of :func:`stepwise_regression`."""
     initial_list = []
     included = list(initial_list)
     # record of dropped columns to avoid infinite cycle of adding/dropping
@@ -557,7 +568,7 @@ def stepwise_regression(X, y=None,
                 model = learner(y, sm.add_constant(pd.DataFrame(X[included+[new_column]])), **kwargs_model).fit(**kwargs_fit)
                 new_pval[new_column] = model.pvalues[new_column]
             except np.linalg.LinAlgError:
-                print(f"LinAlgError with column {new_column}")
+                logger.warning(f"LinAlgError with column {new_column}")
                 new_pval[new_column] = 1
         best_pval = new_pval.min()
         if best_pval < threshold_in:
@@ -565,7 +576,7 @@ def stepwise_regression(X, y=None,
             included.append(best_feature)
             changed = True
             if verbose:
-                print('Add  {:30} with p-value {:.6}'.format(best_feature, best_pval))
+                logger.info('Add  {:30} with p-value {:.6}'.format(best_feature, best_pval))
             
             while True:
                 back_changed = False
@@ -578,13 +589,13 @@ def stepwise_regression(X, y=None,
                     if worst_feature in drop_history:
                         changed = False # escape the forward/backward selection
                         if verbose:
-                            print('Variable "{:30}" already dropped once, escaping adding/dropping cycle.'.format(worst_feature))
+                            logger.info('Variable "{:30}" already dropped once, escaping adding/dropping cycle.'.format(worst_feature))
                     else: 
                         back_changed = True
                         included.remove(worst_feature)
                         drop_history.append(worst_feature)
                         if verbose:
-                            print('Drop {:30} with p-value {:.6}'.format(worst_feature, worst_pval))
+                            logger.info('Drop {:30} with p-value {:.6}'.format(worst_feature, worst_pval))
                 if not back_changed:
                     break
         
@@ -593,6 +604,7 @@ def stepwise_regression(X, y=None,
             return model, included
 
 
+@ignore_warnings(UndefinedMetricWarning)
 def logistic_regression(
     data, 
     y=None,
@@ -752,9 +764,9 @@ def logistic_regression(
                 if not training_succeeded:
                     if cv_adapt:
                         cv_used += 1
-                        print(f"        training failed, trying with cv = {cv_used}")
+                        logger.warning(f"training failed, trying with cv = {cv_used}")
                     else:
-                        print(f"        training failed")
+                        logger.warning("training failed")
                         break
         
         models[l1_name] = {'model': clf}
@@ -894,7 +906,7 @@ def logistic_regression(
                 'MCC': np.nan,
             }
             coef = None
-            print(f"        training failed with cv <= {cv_max}")
+            logger.warning(f"training failed with cv <= {cv_max}")
 
         if compare_null_model:
             y_shuffled = shuffle(y, random_state=random_state)
@@ -941,7 +953,7 @@ def logistic_regression(
     end = time()
     duration = end - start
     if verbose > 0:
-        print(f"Training took {duration:.3f}s")
+        logger.info(f"Training took {duration:.3f}s")
 
     return models
 

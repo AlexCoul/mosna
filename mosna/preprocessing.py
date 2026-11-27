@@ -3,11 +3,14 @@ Data preparation: transformations (CLR, log1p...), per-network node
 files, aggregation and batch correction of nodes tables.
 """
 
+import logging
 import numpy as np
 import pandas as pd
 from pathlib import Path
 import composition_stats as cs
 from typing import List, Tuple, Union, Iterable
+
+logger = logging.getLogger(__name__)
 
 __all__ = [
     'transform_CLR',
@@ -462,10 +465,10 @@ def batch_correct_nodes(
         if not all_exist:
             force_recompute = True
             if verbose > 0:
-                print("Some output files are missing, starting computation of batch correction")
+                logger.info("Some output files are missing, starting computation of batch correction")
         else:
             if verbose > 0:
-                print("All output files already exist, skipping computation of batch correction")
+                logger.info("All output files already exist, skipping computation of batch correction")
             if return_nodes:
                     nodes_corr = aggregate_nodes(
                         nodes_dir=save_dir,

@@ -3,6 +3,7 @@ Plotting helpers: PCA, heatmaps, distributions per group, clusters and
 niches.
 """
 
+import logging
 import numpy as np
 import pandas as pd
 import matplotlib.pyplot as plt
@@ -15,6 +16,8 @@ from typing import Tuple, Union, Iterable
 
 from .niches import make_niches_composition
 from .models import find_DE_markers
+
+logger = logging.getLogger(__name__)
 
 __all__ = [
     'make_cluster_cmap',
@@ -291,7 +294,7 @@ def plot_distrib_groups(
                 data[group_var] = data[group_var].cat.remove_unused_categories()
             pval_data = find_DE_markers(data, groups[0], groups[1], group_var=group_var, composed_order=0, test=test)
         nb_vars = np.sum(pval_data[pval_col] <= pval_thresh)
-        print(f'There are {nb_vars} significant variables in `{pval_col}`')
+        logger.info(f'There are {nb_vars} significant variables in `{pval_col}`')
         if n_cols is not None:
             nb_vars = n_cols
         else:
@@ -449,8 +452,7 @@ def plot_heatmap(
             else:
                 drop_cols.append(col)
         if len(drop_cols) > 0:
-            print("Dropping colunms with unique value:")
-            print(drop_cols)
+            logger.info("Dropping columns with unique value:\n%s", drop_cols)
             data = data.loc[:, keep_cols]
             use_col = keep_cols
 

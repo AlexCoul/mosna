@@ -31,6 +31,10 @@ Settings: ``mosna.gpu_clustering`` (RAPIDS GPU clustering, detected on first
 use, set it to False to force the CPU path) and ``mosna.WORKER_MEMORY_DEFAULT``
 (memory budget of a parallel worker).
 
+Messages are logged with the ``logging`` module (``mosna`` logger, INFO level
+to stdout by default): silence them with
+``logging.getLogger('mosna').setLevel(logging.WARNING)``.
+
 Heavy optional libraries (torch via torchgmm, RAPIDS, umap, hdbscan,
 leidenalg, scanorama, sksurv, xgboost) are imported inside the functions that
 use them: importing all of them costs ~1.4 GB per process, which is paid again
@@ -39,6 +43,7 @@ by every worker process of parallel computations.
 
 import sys
 
+from . import _logging
 from ._utils import to_numpy, renormalize
 from .generators import *
 from .preprocessing import *

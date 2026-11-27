@@ -273,3 +273,24 @@ def test_workers_do_not_reexecute_unguarded_script(networks_dir, tmp_path):
     out = run_python([sys.executable, str(script)], cwd=tmp_path)
     assert out.strip() == str(sum(40 + 10 * k for k in range(5)))
     assert marker.read_text() == 'x'
+
+
+def test_import_keeps_warnings_filters():
+    # dependencies may add their own filters: compare with them imported first
+    code = ("import warnings, sklearn.metrics, statsmodels.api, seaborn, tysserand; "
+            "before = list(warnings.filters); import mosna; "
+            "assert warnings.filters == before, warnings.filters[:len(warnings.filters) - len(before)]")
+    run_python(code, cwd=REPO)
+
+
+def test_logging_goes_through_mosna_logger(caplog):
+    import logging
+    logger = logging.getLogger('mosna')
+    assert logger.level == logging.INFO
+    logger.propagate = True  # let caplog capture
+    try:
+        with caplog.at_level(logging.INFO, logger='mosna'):
+            logging.getLogger('mosna.niches').info('hello')
+        assert 'hello' in caplog.text
+    finally:
+        logger.propagate = False
