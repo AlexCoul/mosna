@@ -620,6 +620,7 @@ def logistic_regression(
     display_nsamples=True,
     str_prefix='',
     figsize=(8, 8),
+    random_state=0,
     verbose=1,
     ):
     """
@@ -639,6 +640,9 @@ def logistic_regression(
         If provided, the fist value is set to zero and the second is set to one for prediction.
     col_drop : iterable, optional
         Columns to ignore in `data`
+    random_state : None or int (default=0)
+        Seed of the train / test split, of the solver and of the response
+        permutation of the null model. Use None for non-reproducible results.
 
     Returns
     -------
@@ -689,11 +693,10 @@ def logistic_regression(
 
         if split_train_test:
             # stratify train / test by response
-            np.random.seed(0)
             X_train, X_test, y_train, y_test = train_test_split(
                 X, y, 
                 test_size=test_size, 
-                random_state=0, 
+                random_state=random_state, 
                 shuffle=True, 
             )
         else:
@@ -713,7 +716,6 @@ def logistic_regression(
             sklearn.set_config(enable_metadata_routing=True)
             groups=patient_data
 
-            np.random.seed(0)
             clf = linear_model.LogisticRegressionCV(
                 cv=cv,
                 Cs=20, 
@@ -724,6 +726,7 @@ def logistic_regression(
                 l1_ratios=l1_ratios,
                 max_iter=10000,
                 n_jobs=-1,  # or n_jobs-1 to leave one core available
+                random_state=random_state,
             )
             clf.fit(X, y, groups=groups)
             training_succeeded = not np.all(clf.coef_ == 0)
@@ -732,7 +735,6 @@ def logistic_regression(
             training_succeeded = False
             cv_used = cv_train
             while not training_succeeded and cv_used <= cv_max:
-                np.random.seed(0)
                 clf = linear_model.LogisticRegressionCV(
                     cv=cv_used,
                     Cs=20, 
@@ -743,6 +745,7 @@ def logistic_regression(
                     l1_ratios=l1_ratios,
                     max_iter=10000,
                     n_jobs=-1,  # or n_jobs-1 to leave one core available
+                    random_state=random_state,
                 )
                 clf = clf.fit(X_train, y_train)
                 training_succeeded = not np.all(clf.coef_ == 0)
@@ -894,15 +897,14 @@ def logistic_regression(
             print(f"        training failed with cv <= {cv_max}")
 
         if compare_null_model:
-            y_shuffled = shuffle(y, random_state=0)
+            y_shuffled = shuffle(y, random_state=random_state)
 
             if split_train_test:
                 # stratify train / test by response
-                np.random.seed(0)
                 X_train, X_test, y_train, y_test = train_test_split(
                     X, y_shuffled, 
                     test_size=test_size, 
-                    random_state=0, 
+                    random_state=random_state, 
                     shuffle=True, 
                 )
             else:

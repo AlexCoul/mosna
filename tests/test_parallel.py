@@ -173,12 +173,11 @@ def test_spatial_omic_features_onehot(networks_dir, attributes_col, names, extra
 
 def test_randomized_mixmat_parallel_equals_sequential():
     nodes, A = make_nodes(80, seed=0), random_network(80, 0.08, seed=1)
-    np.random.seed(0)
     mix_seq, ac_seq = mm.randomized_mixmat(nodes, A, ['a', 'b', 'c'], n_shuffle=6,
-                                           parallel=False, verbose=0)
-    np.random.seed(0)
+                                           parallel=False, random_state=0, verbose=0)
     mix_par, ac_par = mm.randomized_mixmat(nodes, A, ['a', 'b', 'c'], n_shuffle=6,
-                                           parallel=2, memory_limit=None, verbose=0)
+                                           parallel=2, memory_limit=None, random_state=0,
+                                           verbose=0)
     np.testing.assert_allclose(mix_seq, mix_par)
     np.testing.assert_allclose(ac_seq, ac_par)
     # permutations differ between shuffle rounds

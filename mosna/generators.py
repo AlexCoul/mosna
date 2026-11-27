@@ -114,20 +114,28 @@ def make_high_disassort_net():
     return nodes, A
 
 
-def make_random_graph_2libs(nb_nodes=100, p_connect=0.1, attributes=['a', 'b', 'c'], multi_mod=False):
+def make_random_graph_2libs(nb_nodes=100, p_connect=0.1, attributes=['a', 'b', 'c'], multi_mod=False,
+                            random_state=None):
+    """
+    Make a random Erdos-Renyi network, both as a CSR adjacency matrix and a NetworkX graph.
+
+    ``random_state`` (None, int or numpy.random.Generator) seeds the network
+    and the nodes' attributes, see :func:`numpy.random.default_rng`.
+    """
     import networkx as nx
+    rng = np.random.default_rng(random_state)
     # initialize the network
-    G = nx.fast_gnp_random_graph(nb_nodes, p_connect, directed=False)
+    G = nx.fast_gnp_random_graph(nb_nodes, p_connect, seed=int(rng.integers(2**32)), directed=False)
     pos = nx.kamada_kawai_layout(G)
     nodes = pd.DataFrame.from_dict(pos, orient='index', columns=['x','y'])
     A = ty.vectors_to_csr(np.asarray(list(G.edges)), n_nodes=nb_nodes)
 
     # set attributes
     if multi_mod:
-        nodes_class = np.random.randint(0, 2, size=(nb_nodes, len(attributes))).astype(bool)
+        nodes_class = rng.integers(0, 2, size=(nb_nodes, len(attributes))).astype(bool)
         nodes = nodes.join(pd.DataFrame(nodes_class, index=nodes.index, columns=attributes))
     else:
-        nodes_class = np.random.choice(attributes, nb_nodes)
+        nodes_class = rng.choice(attributes, nb_nodes)
         nodes = nodes.join(pd.DataFrame(nodes_class, index=nodes.index, columns=['nodes_class']))
         nodes = nodes.join(pd.get_dummies(nodes['nodes_class']))
 

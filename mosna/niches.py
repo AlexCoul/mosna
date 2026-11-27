@@ -486,8 +486,8 @@ def get_clusterer(
 
     Example
     -------
-    >>> np.random.seed(0)
-    >>> data = np.random.rand(800, 4)
+    >>> rng = np.random.default_rng(0)
+    >>> data = rng.random((800, 4))
     >>> cluster_labels, cluster_dir, nb_clust, G = get_clusterer(data, "test")
     """
     gpu_clustering = _use_gpu_clustering()

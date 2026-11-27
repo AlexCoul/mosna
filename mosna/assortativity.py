@@ -214,7 +214,7 @@ def mixing_matrix_from_C_args(A, C):
     return mixing_matrix_from_C(C, A)
 
 
-def core_rand_mixmat(A, C):
+def core_rand_mixmat(A, C, random_state=None):
     """
     Compute the mixing matrix of a network after randomizing node attributes once.
 
@@ -224,13 +224,17 @@ def core_rand_mixmat(A, C):
         Symmetric CSR adjacency matrix.
     C : np.ndarray
         Attribute matrix of shape ``(n_nodes, n_attributes)``.
+    random_state : None, int or numpy.random.Generator (default=None)
+        Seed or generator of the attributes permutation, see
+        :func:`numpy.random.default_rng`.
 
     Returns
     -------
     mixmat_rand : np.ndarray
         Mixing matrix of the randomized network.
     """
-    Cp = C[np.random.permutation(C.shape[0])]
+    rng = np.random.default_rng(random_state)
+    Cp = C[rng.permutation(C.shape[0])]
     return mixing_matrix_from_C(Cp, A)
 
 
@@ -241,6 +245,7 @@ def randomized_mixmat(
         n_shuffle=50,
         parallel='max',
         memory_limit='auto',
+        random_state=None,
         verbose=1,
         ):
     """Randomize a network several times by shuffling the nodes' attributes, then
@@ -268,6 +273,9 @@ def randomized_mixmat(
         Memory needed by one worker process, like '4GB', used to cap the number
         of workers to fit in the available memory. 'auto' uses
         ``mosna.WORKER_MEMORY_DEFAULT``, None disables the cap.
+    random_state : None, int or numpy.random.Generator (default=None)
+        Seed or generator of the attributes permutations, see
+        :func:`numpy.random.default_rng`. Use an int for reproducible results.
     verbose : int (default=1)
         Level of information displayed.
 
@@ -283,10 +291,11 @@ def randomized_mixmat(
     assort_rand = np.zeros(n_shuffle)
     C = ty.attributes_to_matrix(nodes, attributes)
 
-    # permutations are drawn sequentially from numpy's global random state in
-    # the calling process, so results don't depend on the parallelization
+    # permutations are drawn sequentially from a single generator in the
+    # calling process, so results don't depend on the parallelization
+    rng = np.random.default_rng(random_state)
     n_workers = _n_parallel_workers(parallel, n_shuffle, memory_limit)
-    tasks = ((A, C[np.random.permutation(C.shape[0])]) for _ in range(n_shuffle))
+    tasks = ((A, C[rng.permutation(C.shape[0])]) for _ in range(n_shuffle))
     mixmats = _parallel_map(mixing_matrix_from_C_args, tasks, n_workers,
                             desc='randomization', verbose=verbose, total=n_shuffle)
     for i, mixmat in enumerate(mixmats):
@@ -362,7 +371,7 @@ def select_pairs_from_coords(coords_ids, pairs, how='inner', return_selector=Fal
 
 
 def sample_assort_mixmat(nodes, A, attributes, sample_id=None, n_shuffle=50,
-                         parallel='max', memory_limit='auto', verbose=1):
+                         parallel='max', memory_limit='auto', random_state=0, verbose=1):
     """
     Compute z-scored assortativity and mixing matrix elements for the network of
     a single sample.
@@ -387,6 +396,9 @@ def sample_assort_mixmat(nodes, A, attributes, sample_id=None, n_shuffle=50,
         If 'max-1', use the max of cores minus 1.
     memory_limit : str (default='auto')
         Memory needed by one worker process, see :func:`randomized_mixmat`.
+    random_state : None, int or numpy.random.Generator (default=0)
+        Seed or generator of the attributes permutations, see
+        :func:`randomized_mixmat`.
     verbose : int (default=1)
         Level of information displayed.
 
@@ -411,12 +423,12 @@ def sample_assort_mixmat(nodes, A, attributes, sample_id=None, n_shuffle=50,
     mixmat = mixing_matrix(nodes, A, attributes)
     assort = attribute_ac(mixmat)
 
-    np.random.seed(0)
     mixmat_rand, assort_rand = randomized_mixmat(
         nodes, A, attributes,
         n_shuffle=n_shuffle,
         parallel=parallel,
         memory_limit=memory_limit,
+        random_state=random_state,
         verbose=verbose)
     mixmat_mean, mixmat_std, mixmat_zscore = zscore(mixmat, mixmat_rand, return_stats=True)
     assort_mean, assort_std, assort_zscore = zscore(assort, assort_rand, return_stats=True)
@@ -467,10 +479,12 @@ def _select_nodes_edges_from_group(nodes, A, group, groups):
 
 
 def _batch_group_assort_mixmat(nodes, A, group, attributes, n_shuffle, parallel,
-                               memory_limit, save_intermediate_results, dir_save_interm):
+                               memory_limit, save_intermediate_results, dir_save_interm,
+                               random_state=0):
     """Network statistics of one group of :func:`batch_assort_mixmat`."""
     group_data = sample_assort_mixmat(nodes, A, attributes, sample_id=group, n_shuffle=n_shuffle,
-                                      parallel=parallel, memory_limit=memory_limit, verbose=0)
+                                      parallel=parallel, memory_limit=memory_limit,
+                                      random_state=random_state, verbose=0)
     if save_intermediate_results:
         group_data.to_csv(os.path.join(dir_save_interm, f'network_statistics_group_{group}.csv'),
                           encoding='utf-8', index=False)
@@ -479,7 +493,7 @@ def _batch_group_assort_mixmat(nodes, A, group, attributes, n_shuffle, parallel,
 
 def batch_assort_mixmat(nodes, A, attributes, groups, n_shuffle=50,
                         parallel_groups='max', parallel_shuffle=False, memory_limit='auto',
-                        save_intermediate_results=False, dir_save_interm='~'):
+                        save_intermediate_results=False, dir_save_interm='~', random_state=0):
     """
     Compute z-scored assortativity and mixing matrix elements for all samples in
     a batch, cohort or other kind of groups.
@@ -513,6 +527,9 @@ def batch_assort_mixmat(nodes, A, attributes, groups, n_shuffle=50,
         If True network statistics are saved for each group.
     dir_save_interm : str (default='~')
         Directory where intermediate group network statistics are saved.
+    random_state : None or int (default=0)
+        Seed of the attributes permutations, used for each group (each group is
+        then reproducible and independent of the parallelization).
 
     Returns
     -------
@@ -544,6 +561,7 @@ def batch_assort_mixmat(nodes, A, attributes, groups, n_shuffle=50,
         memory_limit=memory_limit,
         save_intermediate_results=save_intermediate_results,
         dir_save_interm=dir_save_interm,
+        random_state=random_state,
         )
     groups_data = _parallel_map(use_sample_assort_mixmat, tasks(), n_workers,
                                 desc='group', verbose=1, total=len(uniq_groups))
@@ -566,6 +584,7 @@ def make_group_network_stats(
     memory_limit='auto',
     save_intermediate_results=False,
     dir_save_interm=None,
+    random_state=0,
     verbose=1):
     """
     Load the network of a specific sample group (a given pair of id_level_1 and
@@ -603,6 +622,7 @@ def make_group_network_stats(
         n_shuffle=n_shuffle,
         parallel=parallel_shuffle,
         memory_limit=memory_limit,
+        random_state=random_state,
         verbose=verbose)
 
     if save_intermediate_results:
@@ -628,6 +648,7 @@ def groups_assort_mixmat(
     memory_limit='auto',
     save_intermediate_results=False, 
     dir_save_interm=None,
+    random_state=0,
     verbose=1):
     """
     Compute z-scored assortativity and mixing matrix elements for all
@@ -669,7 +690,10 @@ def groups_assort_mixmat(
     dir_save_interm : str (default=None)
         Directory where intermediate group network statistics are saved.
         If None, data is saved in net_dir / '.temp'.
-        
+    random_state : None or int (default=0)
+        Seed of the attributes permutations, used for each group (each group is
+        then reproducible and independent of the parallelization).
+
     Returns
     -------
     networks_stats : dataframe
@@ -728,6 +752,7 @@ def groups_assort_mixmat(
         memory_limit=memory_limit,
         save_intermediate_results=save_intermediate_results,
         dir_save_interm=dir_save_interm,
+        random_state=random_state,
         verbose=0)  # don't display iterations
     
     n_workers = _n_parallel_workers(parallel_groups, len(data_index), memory_limit)

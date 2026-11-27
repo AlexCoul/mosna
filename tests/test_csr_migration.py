@@ -6,6 +6,7 @@ behaviour (network construction, conversion and IO are tested in tysserand).
 They use the *local* tysserand source and stub the few heavy optional
 dependencies that are not needed here."""
 import numpy as np
+import pandas as pd
 import pytest
 from scipy.sparse import csr_matrix
 
@@ -118,3 +119,27 @@ def test_sample_assort_mixmat_runs():
                                     n_shuffle=10, parallel=False, verbose=0)
     assert stats.shape[0] == 1
     assert float(stats['# total'].iloc[0]) == len(nodes)
+
+
+def test_randomized_mixmat_random_state():
+    nodes, A = mm.make_high_assort_net()
+    attrs = ['a', 'b', 'c']
+    state = np.random.get_state()
+    run = lambda rs: mm.randomized_mixmat(nodes, A, attrs, n_shuffle=5, parallel=False,
+                                          random_state=rs, verbose=0)[0]
+    np.testing.assert_array_equal(run(3), run(3))
+    assert not np.array_equal(run(3), run(4))
+    # numpy's global random state is left untouched
+    assert np.array_equal(state[1], np.random.get_state()[1])
+    # sample statistics are reproducible by default
+    s1 = mm.sample_assort_mixmat(nodes, A, attrs, n_shuffle=5, parallel=False, verbose=0)
+    s2 = mm.sample_assort_mixmat(nodes, A, attrs, n_shuffle=5, parallel=False, verbose=0)
+    pd.testing.assert_frame_equal(s1, s2)
+
+
+def test_make_random_graph_random_state():
+    pytest.importorskip("networkx")
+    n1, A1, _ = mm.make_random_graph_2libs(nb_nodes=30, random_state=1)
+    n2, A2, _ = mm.make_random_graph_2libs(nb_nodes=30, random_state=1)
+    assert (A1 != A2).nnz == 0
+    pd.testing.assert_frame_equal(n1, n2)
